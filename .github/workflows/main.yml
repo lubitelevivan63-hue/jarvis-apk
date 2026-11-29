@@ -24,7 +24,8 @@ jobs:
 
       - name: Build Android APK
         run: |
-          yes | buildozer android debug
+          yes | python3 -c "from PIL import Image; Image.open('download.jpg').convert('RGBA').resize((512,512)).save('icon.png')" || python3 -c "import struct,zlib; d=b'\x00'+b'\x00\xe5\xff\xff'*512; raw=d*512; c=lambda t,b: struct.pack('>I',len(b))+t+b+struct.pack('>I',zlib.crc32(t+b)&0xffffffff); open('icon.png','wb').write(b'\x89PNG\r\n\x1a\n'+c(b'IHDR',struct.pack('>IIBBBBB',512,512,8,6,0,0,0))+c(b'IDAT',zlib.compress(raw))+c(b'IEND',b''))"
+          buildozer android debug
 
       - name: Upload JARVIS APK
         uses: actions/upload-artifact@v4
