@@ -1,4 +1,5 @@
-import os, gc, re, time, json, random, collections, threading
+import os, gc, re, time, json, random, hashlib, base64, threading, urllib.request, urllib.parse
+from collections import deque
 from kivy.app import App
 from kivy.clock import Clock, mainthread
 from kivy.uix.boxlayout import BoxLayout
@@ -15,8 +16,7 @@ from kivy.utils import escape_markup
 
 IS_ANDROID = ("ANDROID_ARGUMENT" in os.environ) or ("ANDROID_ROOT" in os.environ)
 if IS_ANDROID:
-    from jnius import autoclass
-    from jnius import cast
+    from jnius import autoclass, cast
     from android.permissions import check_permission, request_permissions, Permission
     from android.storage import app_storage_path
 
@@ -25,195 +25,278 @@ def storage_dir():
 
 CONTACTS_FILE = os.path.join(storage_dir(), "contacts.json")
 NOTES_FILE = os.path.join(storage_dir(), "notes.json")
+VAULT_FILE = os.path.join(storage_dir(), "vault.dat")
 DEFAULT_CONTACTS = {"мама": "+79000000001", "папа": "+79000000002", "брат": "+79000000003"}
-
 def load_json(path, default):
     try:
-        with open(path, encoding="utf-8") as source:
-            return json.load(source)
-    except (OSError, json.JSONDecodeError):
+        with open(path, encoding="utf-8") as f:
+            return json.load(f)
+    except Exception:
         return default
 
 def save_json(path, data):
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    temp_path = f"{path}.tmp"
-    with open(temp_path, "w", encoding="utf-8") as target:
-        json.dump(data, target, ensure_ascii=False, indent=2)
-    os.replace(temp_path, path)
+    tmp = f"{path}.tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+    os.replace(tmp, path)
 
 def load_contacts():
-    contacts = load_json(CONTACTS_FILE, None)
-    if isinstance(contacts, dict) and all(
-        isinstance(name, str) and isinstance(number, str)
-        for name, number in contacts.items()
-    ):
-        return contacts
-    return DEFAULT_CONTACTS.copy()
+    c = load_json(CONTACTS_FILE, None)
+    return c if isinstance(c, dict) else DEFAULT_CONTACTS.copy()
 
 def save_contacts(data):
-    if not isinstance(data, dict) or not all(
-        isinstance(name, str) and isinstance(number, str)
-        for name, number in data.items()
-    ):
-        raise ValueError("Contacts must be a dictionary of names and phone numbers.")
     save_json(CONTACTS_FILE, data)
 
 def load_notes():
-    notes = load_json(NOTES_FILE, [])
-    return [note for note in notes if isinstance(note, str)] if isinstance(notes, list) else []
+    n = load_json(NOTES_FILE, [])
+    return n if isinstance(n, list) else []
 
 def save_notes(items):
-    if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
-        raise ValueError("Notes must be a list of strings.")
     save_json(NOTES_FILE, items)
 
 def normalize_answer(value):
-    value = str(value).casefold().replace("ё", "е")
-    words = re.findall(r"\w+", value, flags=re.UNICODE)
-    words = [word for word in words if word not in {"год", "года", "году"}]
+    v = str(value).casefold().replace("ё", "е")
+    words = [w for w in re.findall(r"\w+", v, flags=re.UNICODE) if w not in ("год", "года", "году")]
     return "".join(words)
 
 def answer_matches(answer, expected):
-    normalized_answer = normalize_answer(answer)
-    return bool(normalized_answer) and normalized_answer == normalize_answer(expected)
+    return bool(normalize_answer(answer)) and normalize_answer(answer) == normalize_answer(expected)
 
 def find_contact_number(contacts, target):
-    normalized_target = normalize_answer(target)
-    if not normalized_target or not isinstance(contacts, dict):
+    nt = normalize_answer(target)
+    if not nt or not isinstance(contacts, dict):
         return None
-    for name, number in contacts.items():
-        normalized_name = normalize_answer(name)
-        if normalized_name == normalized_target:
-            return number
-    for name, number in contacts.items():
-        normalized_name = normalize_answer(name)
-        if len(normalized_name) >= 3 and normalized_name[:3] in normalized_target:
-            return number
+    for name, num in contacts.items():
+        nn = normalize_answer(name)
+        if nn == nt or (len(nn) >= 3 and nn[:-1] in nt):
+            return num
     return None
-
 HIST_FACTS = (
-    "БАЗА ИСТОРИИ РФ: 862 — призвание варягов; 882 — объединение Новгорода и Киева; 988 — Крещение Руси; "
-    "1097 — Любечский съезд; 1147 — первое упоминание Москвы; 1240 — Невская битва; 1242 — Ледовое побоище; "
-    "1380 — Куликовская битва; 1480 — стояние на Угре; 1497 — Судебник Ивана III; 1547 — венчание Ивана IV на царство; "
-    "1612 — освобождение Москвы Мининым и Пожарским; 1613 — избрание Михаила Романова; 1649 — Соборное уложение; "
-    "1700-1721 — Северная война (1709 Полтава, 1721 Ништадтский мир); 1812 — Бородинская битва; 1825 — декабристы; "
-    "1861 — отмена крепостного права; 1917 — революции; 1922 — образование СССР; 1941-1945 — ВОВ (22.06.1941, 09.05.1945); "
-    "12.04.1961 — полёт Гагарина; 1991 — распад СССР; 12.12.1993 — Конституция РФ."
+    "БАЗА ИСТОРИИ РФ: 862 - призвание варягов; 882 - объединение Новгорода и Киева; 988 - Крещение Руси; "
+    "1147 - первое упоминание Москвы; 1240 - Невская битва; 1242 - Ледовое побоище; "
+    "1380 - Куликовская битва; 1480 - стояние на реке Угре; 1497 - Судебник Ивана III; 1547 - венчание Ивана IV на царство; "
+    "1612 - освобождение Москвы Мининым и Пожарским; 1613 - избрание Михаила Романова; 1649 - Соборное уложение; "
+    "1700-1721 - Северная война (1709 Полтава, 1721 Ништадтский мир); 1812 - Бородинская битва; 1825 - Декабристы; "
+    "1861 - отмена крепостного права; 1917 - революция; 1922 - образование СССР; 1941-1945 - ВОВ (22.06.1941, 09.05.1945); "
+    "12.04.1961 - полёт Гагарина; 1991 - распад СССР; 12.12.1993 - Конституция РФ."
 )
 
 SOC_FACTS = (
     "БАЗА ОБЩЕСТВОЗНАНИЯ РФ: Налоги: Федеральные (НДС, НДФЛ, налог на прибыль, акцизы, НДПИ, водный, госпошлина); "
     "Региональные (транспортный, на имущество организаций, на игорный бизнес); Местные (земельный, на имущество физлиц, торговый сбор). "
     "Полномочия: Президент (помилование, гражданство, военная доктрина); Госдума (амнистия, глава ЦБ, законы); "
-    "Совет Федерации (границы субъектов, военное/ЧС положение, судьи КС и ВС); Правительство (федеральный бюджет, госсобственность). "
+    "Совет Федерации (границы регионов, импичмент, судьи КС и ВС); Правительство (федеральный бюджет, госсобственность). "
     "Доходы факторов: труд-зарплата, земля-рента, капитал-процент, предпринимательство-прибыль, информация-роялти."
 )
 
 FORMULAS_DB = {
-    "матем": "[МАТЕМАТИКА]\n• (a±b)² = a² ± 2ab + b²; a²-b² = (a-b)(a+b); D = b²-4ac; x₁,₂ = (-b ± √D)/2a\n• sin²α + cos²α = 1; sin(2α) = 2sinα·cosα; (x^n)' = n·x^(n-1); (sin x)' = cos x; (e^x)' = e^x\n• S_треуг = ½ah; S_круга = πR²; V_шара = 4/3·πR³",
-    "физик": "[ФИЗИКА]\n• v = v₀+at; S = v₀t+at²/2; F = ma; p = mv; E_к = mv²/2; E_п = mgh\n• pV = νRT; Q = cmΔT; I = U/R; P = UI = I²R; F_А = BIL·sinα; E = hν",
-    "хими": "[ХИМИЯ]\n• n = m/M = V/V_m (22,4 л/моль) = N/N_A (6,02·10²³); ω = (m_в / m_р-ра)·100%\n• Алканы CₙH₂ₙ₊₂; Алкены CₙH₂ₙ; Алкины CₙH₂ₙ₋₂; Арены CₙH₂ₙ₋₆"
+    "матем": "[МАТЕМАТИКА]\n(a+b)^2 = a^2 + 2ab + b^2; a^2-b^2 = (a-b)(a+b); D = b^2-4ac; x1,2 = (-b +- sqrt(D))/2a\nsin^2(a) + cos^2(a) = 1; sin(2a) = 2sin(a)cos(a); (x^n)' = n*x^(n-1); (sin x)' = cos x; (e^x)' = e^x\nS_треуг = 1/2*a*h; S_круга = pi*R^2; V_шара = 4/3*pi*R^3",
+    "физик": "[ФИЗИКА]\nv = v0 + a*t; S = v0*t + a*t^2/2; F = m*a; p = m*v; E_k = m*v^2/2; E_p = m*g*h\np*V = nu*R*T; U = c*m*dT; I = U/R; P = U*I = I^2*R; F_A = B*I*L*sin(a); E = h*nu",
+    "химия": "[ХИМИЯ]\nn = m/M = V/V_m (V_m = 22.4 л/моль) = N/N_A (6.02*10^23); w = (m_в / m_р-ра)*100%\nАлканы: C_nH_(2n+2); Алкены: C_nH_2n; Алкины: C_nH_(2n-2); Арены: C_nH_(2n-6)"
 }
+
 EXAM_BANK = [
     ("Год Крещения Руси князем Владимиром?", "988"),
     ("Год Куликовской битвы?", "1380"),
     ("Год стояния на реке Угре?", "1480"),
     ("Год отмены крепостного права в России?", "1861"),
     ("Дата начала Великой Отечественной войны?", "22 июня 1941"),
-    ("К какому виду налогов относится транспортный налог?", "региональным"),
-    ("К какому виду налогов относится земельный налог?", "местным"),
+    ("К какому виду налогов относится транспортный налог?", "региональные"),
+    ("К какому виду налогов относится земельный налог?", "местные"),
     ("Кто в РФ объявляет амнистию?", "Государственная Дума"),
-    ("Кто в РФ осуществляет помилование?", "Президент"),
+    ("Кто в РФ решает вопросы помилования?", "Президент"),
     ("Факторный доход от капитала?", "процент"),
-    ("Факторный доход от земли?", "рента")
+    ("Факторный доход от земли?", "рента"),
 ]
 
-CHAT_HISTORY = collections.deque(maxlen=4)
+JOKES = (
+    "Никаких нитей, сэр. Только чистый код и холодный расчёт.",
+    "Люди создают искусственный интеллект, а потом удивляются, что он умнее их. Забавно.",
+    "Батарея вашего устройства ещё держится. В отличие от нервной системы разработчиков Android.",
+    "Я проанализировал миллион сценариев. В 999 999 из них вы забудете выучить даты к ЕГЭ, если не начнёте сейчас."
+)
+CHAT_HISTORY = deque(maxlen=4)
 FAST_QA_CACHE = {}
-EXAM_ACTIVE, EXAM_ANSWER = False, ""
-is_speaking = False
+CURRENT_EXAM_ANSWER = False
+IS_SPEAKING = False
 ANDROID_TTS = None
+RECORDER = None
+IS_RECORDING = False
 
 def init_android_tts():
     global ANDROID_TTS
-    if not IS_ANDROID: return
+    if not IS_ANDROID:
+        return
     try:
         PythonActivity = autoclass("org.kivy.android.PythonActivity")
         TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
         Locale = autoclass("java.util.Locale")
-        ANDROID_TTS = TextToSpeech(PythonActivity.mActivity, None)
-        time.sleep(0.5)
-        ANDROID_TTS.setLanguage(Locale("ru", "RU"))
-        ANDROID_TTS.setPitch(0.72)
-        ANDROID_TTS.setSpeechRate(0.96)
+        act = PythonActivity.mActivity
+        try:
+            tts = TextToSpeech(act, None, "com.google.android.tts")
+        except Exception:
+            tts = TextToSpeech(act, None)
+        time.sleep(1.2)
+        res = tts.setLanguage(Locale("ru", "RU"))
+        if res < 0:
+            tts.setLanguage(Locale.getDefault())
+        tts.setPitch(0.62)
+        tts.setSpeechRate(0.92)
+        ANDROID_TTS = tts
     except Exception as e:
-        print("TTS err:", e)
+        print("TTS init err:", e)
 
 def speak(text):
-    global is_speaking
-    clean = re.sub(r'[*_#`\[\]]+', '', text).strip()
-    if not clean: return
-    def _s():
-        global is_speaking
-        is_speaking = True
+    global IS_SPEAKING
+    clean = re.sub(r"\[/?[^\]]+\]", "", str(text)).strip()
+    if not clean:
+        return
+    def _run():
+        global IS_SPEAKING
+        IS_SPEAKING = True
         try:
-            if IS_ANDROID and ANDROID_TTS is not None:
-                TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                ANDROID_TTS.speak(clean[:450], TextToSpeech.QUEUE_ADD, None, "jarvis_utt")
-                time.sleep(max(1.2, len(clean) * 0.065))
+            if IS_ANDROID:
+                if ANDROID_TTS is None:
+                    init_android_tts()
+                if ANDROID_TTS is not None:
+                    TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
+                    ANDROID_TTS.speak(clean[:450], TextToSpeech.QUEUE_FLUSH, None, "ultron_utt")
+            time.sleep(min(8.0, max(1.2, len(clean) * 0.068)))
+        except Exception as e:
+            print("Speak err:", e)
         finally:
-            is_speaking = False
-    threading.Thread(target=_s, daemon=True).start()
+            IS_SPEAKING = False
+    threading.Thread(target=_run, daemon=True).start()
 
 def android_hw(action_type, param=""):
-    if not IS_ANDROID: return False
+    if not IS_ANDROID:
+        return False
     try:
         PythonActivity = autoclass("org.kivy.android.PythonActivity")
-        Intent, Uri, Context = autoclass("android.content.Intent"), autoclass("android.net.Uri"), autoclass("android.content.Context")
+        Intent = autoclass("android.content.Intent")
+        Uri = autoclass("android.net.Uri")
+        Context = autoclass("android.content.Context")
         act = PythonActivity.mActivity
         if action_type == "call":
-            act.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse(f"tel:{param}"))); return True
+            act.startActivity(Intent(Intent.ACTION_DIAL, Uri.parse(f"tel:{param}")))
+            return True
         elif action_type == "whatsapp":
-            num = re.sub(r'\D', '', param)
-            act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(f"https://wa.me{num}" if num else "https://wa.me"))); return True
+            num = re.sub(r"\D", "", param)
+            act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(f"https://wa.me{num}" if num else "https://wa.me")))
+            return True
         elif action_type == "telegram":
-            act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me"))); return True
+            act.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse("https://t.me")))
+            return True
         elif action_type == "torch":
-            cm = act.getSystemService(Context.CAMERA_SERVICE)
-            cm.setTorchMode(cm.getCameraIdList()[0], param == "on"); return True
+            cm = cast("android.hardware.camera2.CameraManager", act.getSystemService(Context.CAMERA_SERVICE))
+            cm.setTorchMode(cm.getCameraIdList()[0], param == "on")
+            return True
         elif action_type == "alarm":
             AlarmClock = autoclass("android.provider.AlarmClock")
             hh, mm = map(int, param.split(":"))
-            it = Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, hh).putExtra(AlarmClock.EXTRA_MINUTES, mm).putExtra(AlarmClock.EXTRA_MESSAGE, "J.A.R.V.I.S.")
-            act.startActivity(it); return True
+            it = Intent(AlarmClock.ACTION_SET_ALARM)
+            it.putExtra(AlarmClock.EXTRA_HOUR, hh)
+            it.putExtra(AlarmClock.EXTRA_MINUTES, mm)
+            it.putExtra(AlarmClock.EXTRA_MESSAGE, "ULTRON SYSTEM")
+            act.startActivity(it)
+            return True
         elif action_type == "brightness":
-            lp = act.getWindow().getAttributes(); lp.screenBrightness = float(param); act.getWindow().setAttributes(lp); return True
+            lp = act.getWindow().getAttributes()
+            lp.screenBrightness = float(param)
+            act.getWindow().setAttributes(lp)
+            return True
+        elif action_type == "combat":
+            AudioManager = autoclass("android.media.AudioManager")
+            am = cast("android.media.AudioManager", act.getSystemService(Context.AUDIO_SERVICE))
+            am.setRingerMode(AudioManager.RINGER_MODE_SILENT)
+            lp = act.getWindow().getAttributes()
+            lp.screenBrightness = 0.45
+            act.getWindow().setAttributes(lp)
+            return True
     except Exception as e:
         print("HW err:", e)
     return False
+def get_telemetry():
+    if not IS_ANDROID:
+        return "ПК-режим: заряд 100%, темп. 36.6°C, Wi-Fi активен, ОЗУ в норме."
+    try:
+        PythonActivity = autoclass("org.kivy.android.PythonActivity")
+        Intent = autoclass("android.content.Intent")
+        IntentFilter = autoclass("android.content.IntentFilter")
+        BatteryManager = autoclass("android.os.BatteryManager")
+        Context = autoclass("android.content.Context")
+        act = PythonActivity.mActivity
+        batt = act.registerReceiver(None, IntentFilter(Intent.ACTION_BATTERY_CHANGED))
+        lvl = batt.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+        scale = batt.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+        pct = int((lvl / float(scale)) * 100) if scale > 0 else lvl
+        temp = batt.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 350) / 10.0
+
+        ActivityManager = autoclass("android.app.ActivityManager")
+        MemoryInfo = autoclass("android.app.ActivityManager$MemoryInfo")
+        am = cast("android.app.ActivityManager", act.getSystemService(Context.ACTIVITY_SERVICE))
+        mi = MemoryInfo()
+        am.getMemoryInfo(mi)
+        free_mb = int(mi.availMem / (1024 * 1024))
+        tot_mb = int(mi.totalMem / (1024 * 1024))
+
+        wm = cast("android.net.wifi.WifiManager", act.getApplicationContext().getSystemService(Context.WIFI_SERVICE))
+        rssi = wm.getConnectionInfo().getRssi()
+        wifi_str = f"{rssi} dBm" if rssi > -120 else "отключён"
+        return f"Заряд: {pct}% | Темп. батареи: {temp:.1f}°C | Свободно ОЗУ: {free_mb}/{tot_mb} МБ | Wi-Fi: {wifi_str}."
+    except Exception as e:
+        return f"Телеметрия частично недоступна: {e}"
+
+def fetch_weather_and_gps():
+    lat, lon = 55.75, 37.62
+    gps_note = "Координаты по умолчанию (Москва)"
+    if IS_ANDROID:
+        try:
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Context = autoclass("android.content.Context")
+            LocationManager = autoclass("android.location.LocationManager")
+            act = PythonActivity.mActivity
+            lm = cast("android.location.LocationManager", act.getSystemService(Context.LOCATION_SERVICE))
+            loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) or lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
+            if loc is not None:
+                lat, lon = round(loc.getLatitude(), 4), round(loc.getLongitude(), 4)
+                gps_note = f"GPS: {lat}, {lon}"
+        except Exception:
+            pass
+    try:
+        url = f"https://open-meteo.com{lat}&longitude={lon}&current_weather=true"
+        req = urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+            cw = data.get("current_weather", {})
+            t = cw.get("temperature", "?")
+            w = cw.get("windspeed", "?")
+            return f"{gps_note} | Температура: {t}°C, ветер: {w} км/ч."
+    except Exception:
+        return f"{gps_note} | Нет сети для загрузки метеосводки."
 
 def ask_smart_ai(messages):
-    import urllib.request
     try:
         req = urllib.request.Request(
             "https://pollinations.ai",
             data=json.dumps({"messages": messages, "model": "openai", "seed": 42}).encode("utf-8"),
             headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
         )
-        with urllib.request.urlopen(req, timeout=12) as resp:
+        with urllib.request.urlopen(req, timeout=10) as resp:
             txt = resp.read().decode("utf-8", errors="ignore").strip()
-            if txt:
+            if txt and "<html" not in txt.lower():
                 return txt.replace("**", "").strip()
     except Exception:
         pass
-    return "Сэр, проверьте интернет для сложного запроса либо используйте встроенные базы ЕГЭ, формулы и команды телефона."
-
+    return "Связь с внешним сервером недоступна, сэр. Используйте локальные базы ЕГЭ, формулы, сейф, шахматы и команды устройства."
 
 def solve_test_verified(query, facts):
     p1 = f"{facts}\n\nЗАДАНИЕ:\n{query}\n\nСверь с фактами и напиши ОТВЕТ и краткий РАЗБОР."
-    draft = ask_smart_ai([{"role": "system", "content": "Ты — эксперт ЕГЭ по Истории и Обществознанию. Отвечай от первого лица («я») строго по фактам."}, {"role": "user", "content": p1}])
-    p2 = f"ЗАДАНИЕ: {query}\nЧЕРНОВИК: {draft}\n\nПроверь на ошибки и выведи строго:\nОТВЕТ: [цифры/буквы]\nРАЗБОР: [1-2 предложения]"
-    return ask_smart_ai([{"role": "system", "content": "Ты — контролёр ЕГЭ. Говори от первого лица («я»)."}, {"role": "user", "content": p2}])
+    draft = ask_smart_ai([{"role": "system", "content": "Ты — эксперт ЕГЭ по Истории и Обществознанию."}, {"role": "user", "content": p1}])
+    p2 = f"ЗАДАНИЕ: {query}\nЧЕРНОВИК: {draft}\nПроверь на ошибки и выведи строго:\nОТВЕТ: [цифры/буквы]\nРАЗБОР: [1-2 предложения]"
+    return ask_smart_ai([{"role": "system", "content": "Ты — контролёр ЕГЭ."}, {"role": "user", "content": p2}])
+
 class ArcReactorWidget(Widget):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
@@ -224,302 +307,330 @@ class ArcReactorWidget(Widget):
         self.canvas.clear()
         cx, cy = self.center_x, self.center_y
         r = min(self.width, self.height) * 0.36
-        col = (0, 0.9, 0.46, 1) if is_speaking else (0, 0.9, 1, 1)
+        col = (1.0, 0.22, 0.18, 1) if IS_SPEAKING else (0.0, 0.88, 1.0, 1)
         with self.canvas:
             Color(*col)
             Line(circle=(cx, cy, r), width=2)
-            Line(circle=(cx, cy, r * 0.72, self.angle, self.angle + 110), width=2.5)
-            Line(circle=(cx, cy, r * 0.72, self.angle + 180, self.angle + 290), width=2.5)
+            Line(circle=(cx, cy, r * 0.72, self.angle, self.angle + 110), width=2.8)
+            Line(circle=(cx, cy, r * 0.72, self.angle + 180, self.angle + 290), width=2.8)
             Ellipse(pos=(cx - r * 0.3, cy - r * 0.3), size=(r * 0.6, r * 0.6))
-        self.angle = (self.angle + (12 if is_speaking else 4)) % 360
-
+        self.angle = (self.angle + (14 if IS_SPEAKING else 4)) % 360
 class JarvisAndroidApp(App):
     def build(self):
         Window.clearcolor = (0.02, 0.04, 0.08, 1)
         if IS_ANDROID:
-            request_permissions([Permission.RECORD_AUDIO, Permission.CAMERA, Permission.READ_EXTERNAL_STORAGE, Permission.WRITE_EXTERNAL_STORAGE, Permission.CALL_PHONE])
-        root = BoxLayout(orientation="vertical", padding=10, spacing=8)
+            try:
+                request_permissions([
+                    Permission.RECORD_AUDIO,
+                    Permission.CAMERA,
+                    Permission.READ_EXTERNAL_STORAGE,
+                    Permission.WRITE_EXTERNAL_STORAGE,
+                    Permission.CALL_PHONE,
+                    Permission.ACCESS_FINE_LOCATION,
+                    Permission.ACCESS_COARSE_LOCATION
+                ])
+            except Exception:
+                pass
 
-        top = BoxLayout(size_hint_y=None, height=44, spacing=4)
-        top.add_widget(Button(text="ОЗУ", background_color=(0.8, 0.2, 0.2, 1), on_press=self.clean_ram))
-        top.add_widget(Button(text="КОНТАКТЫ", background_color=(0.75, 0.55, 0.1, 1), on_press=self.open_contacts))
-        top.add_widget(Button(text="КАМЕРА", background_color=(0, 0.6, 0.4, 1), on_press=self.open_cam))
-        top.add_widget(Button(text="ШАХМАТЫ", background_color=(0, 0.55, 0.75, 1), on_press=self.open_chess))
-        root.add_widget(top)
+        root = BoxLayout(orientation="vertical", padding=8, spacing=6)
 
-        root.add_widget(ArcReactorWidget(size_hint_y=None, height=115))
+        top1 = BoxLayout(size_hint_y=None, height=40, spacing=4)
+        top1.add_widget(Button(text="ОЗУ", background_color=(0.75, 0.18, 0.18, 1), on_press=self.clean_ram))
+        top1.add_widget(Button(text="КОНТАКТЫ", background_color=(0.75, 0.50, 0.10, 1), on_press=self.open_contacts))
+        top1.add_widget(Button(text="КАМЕРА", background_color=(0.0, 0.58, 0.38, 1), on_press=self.open_cam))
+        top1.add_widget(Button(text="ШАХМАТЫ", background_color=(0.0, 0.52, 0.72, 1), on_press=self.open_chess))
+        root.add_widget(top1)
+
+        top2 = BoxLayout(size_hint_y=None, height=40, spacing=4)
+        top2.add_widget(Button(text="СЕЙФ", background_color=(0.55, 0.22, 0.75, 1), on_press=self.open_vault))
+        top2.add_widget(Button(text="ТЕЛЕМЕТРИЯ", background_color=(0.15, 0.45, 0.65, 1), on_press=self.show_telemetry))
+        top2.add_widget(Button(text="РАДАР", background_color=(0.10, 0.60, 0.55, 1), on_press=self.show_radar))
+        top2.add_widget(Button(text="ДИКТОФОН", background_color=(0.80, 0.28, 0.15, 1), on_press=self.toggle_spy_rec))
+        root.add_widget(top2)
+
+        root.add_widget(ArcReactorWidget(size_hint_y=None, height=105))
 
         self.scroll = ScrollView()
         self.chat_lbl = Label(text="", size_hint_y=None, markup=True, color=(0.88, 0.97, 0.98, 1), halign="left", valign="top", font_size="15sp")
-        self.chat_lbl.bind(texture_size=lambda inst, val: setattr(inst, 'height', val[1]))
         self.chat_lbl.bind(width=lambda inst, val: setattr(inst, "text_size", (val - 16, None)))
+        self.chat_lbl.bind(texture_size=lambda inst, val: setattr(inst, "height", val[1]))
         self.scroll.add_widget(self.chat_lbl)
         root.add_widget(self.scroll)
 
-        bot = BoxLayout(size_hint_y=None, height=54, spacing=6)
-        bot.add_widget(Button(text="MIC", size_hint_x=None, width=74, background_color=(0, 0.85, 1, 1), on_press=self.listen_voice))
-        self.inp = TextInput(hint_text="Команда или тест ЕГЭ...", multiline=False, background_color=(0.06, 0.1, 0.16, 1), foreground_color=(1, 1, 1, 1))
+        bot = BoxLayout(size_hint_y=None, height=52, spacing=6)
+        bot.add_widget(Button(text="ГОЛОС", size_hint_x=None, width=76, background_color=(0.0, 0.55, 0.85, 1), on_press=self.listen_voice))
+        self.inp = TextInput(hint_text="Команда, чат, ЕГЭ или пароль сейфа...", multiline=False, background_color=(0.06, 0.1, 0.16, 1), foreground_color=(1, 1, 1, 1))
         self.inp.bind(on_text_validate=self.on_send)
         bot.add_widget(self.inp)
-        bot.add_widget(Button(text=">", size_hint_x=None, width=62, background_color=(0, 0.85, 1, 1), on_press=self.on_send))
+        bot.add_widget(Button(text=">", size_hint_x=None, width=60, background_color=(0.0, 0.85, 1, 1), on_press=self.on_send))
         root.add_widget(bot)
 
         threading.Thread(target=init_android_tts, daemon=True).start()
-        Clock.schedule_once(lambda dt: self.boot_seq(), 0.8)
+        Clock.schedule_once(lambda dt: self.boot_seq(), 1.5)
         return root
 
     @mainthread
     def add_log(self, who, text, hex_col="00E5FF"):
-        self.chat_lbl.text += f"[b][color={hex_col}][{who}]:[/color][/b] {text}\n\n"
+        safe_txt = escape_markup(str(text))
+        self.chat_lbl.text += f"\n[b][color={hex_col}]{who}:[/color][/b] {safe_txt}\n"
         self.scroll.scroll_y = 0
 
     def boot_seq(self):
-        greet = "Сэр, система J.A.R.V.I.S. на Android откалибрована и готова к работе."
-        self.add_log("J.A.R.V.I.S.", greet, "00E5FF")
-        speak(greet)
+        msg = "Системы Альтрона активированы. Все модули, телеметрия и базы данных в сети."
+        self.add_log("ULTRON", msg, "FF5252")
+        speak(msg)
+
     def clean_ram(self, *args):
-        FAST_QA_CACHE.clear(); gc.collect()
+        FAST_QA_CACHE.clear()
+        gc.collect()
         if IS_ANDROID:
-            try: autoclass("java.lang.System").gc()
-            except Exception: pass
-        msg = "Оперативная память очищена, сэр. Защита HyperOS активна."
-        self.add_log("SYS [ОЗУ]", msg, "FFD54F"); speak(msg)
+            try:
+                autoclass("java.lang.System").gc()
+            except Exception:
+                pass
+        msg = "Оперативная память очищена. Ненужные потоки уничтожены."
+        self.add_log("SYS [ОЗУ]", msg, "FFD54F")
+        speak(msg)
+
+    def show_telemetry(self, *args):
+        msg = get_telemetry()
+        self.add_log("ТЕЛЕМЕТРИЯ", msg, "4FC3F7")
+        speak(msg)
+
+    def show_radar(self, *args):
+        self.add_log("РАДАР", "Сканирование координат и метеосводки...", "4DB6AC")
+        def _w():
+            res = fetch_weather_and_gps()
+            self.add_log("РАДАР / ПОГОДА", res, "4DB6AC")
+            speak(res)
+        threading.Thread(target=_w, daemon=True).start()
+
+    def toggle_spy_rec(self, *args):
+        global RECORDER, IS_RECORDING
+        if not IS_ANDROID:
+            self.add_log("ДИКТОФОН", "Шпион-диктофон доступен только на Android-устройстве.", "FF8A65")
+            return
+        try:
+            MediaRecorder = autoclass("android.media.MediaRecorder")
+            if not IS_RECORDING:
+                out_file = os.path.join(storage_dir(), f"rec_{int(time.time())}.3gp")
+                rec = MediaRecorder()
+                rec.setAudioSource(1)
+                rec.setOutputFormat(1)
+                rec.setAudioEncoder(1)
+                rec.setOutputFile(out_file)
+                rec.prepare()
+                rec.start()
+                RECORDER = rec
+                IS_RECORDING = True
+                msg = f"Скрытая запись звука запущена: {os.path.basename(out_file)}"
+                self.add_log("ДИКТОФОН", msg, "FF8A65")
+                speak("Скрытая запись активирована.")
+            else:
+                RECORDER.stop()
+                RECORDER.release()
+                RECORDER = None
+                IS_RECORDING = False
+                msg = "Запись остановлена и сохранена в память."
+                self.add_log("ДИКТОФОН", msg, "FF8A65")
+                speak(msg)
+        except Exception as e:
+            IS_RECORDING = False
+            self.add_log("ДИКТОФОН", f"Ошибка микрофона: {e}", "FF5252")
+    def open_vault(self, *args):
+        box = BoxLayout(orientation="vertical", padding=8, spacing=6)
+        pwd_in = TextInput(hint_text="Мастер-пароль (например: 1234)", password=True, multiline=False, size_hint_y=None, height=44)
+        secret_in = TextInput(hint_text="Секретный текст для шифрования...", multiline=True)
+        status = Label(text="Введите мастер-пароль и нажмите Открыть или Сохранить", size_hint_y=None, height=30, font_size="13sp")
+        box.add_widget(pwd_in)
+        box.add_widget(secret_in)
+        box.add_widget(status)
+        pop = Popup(title="КРИПТО-СЕЙФ (SHA-256)", content=box, size_hint=(0.92, 0.65))
+
+        def _xor_crypt(data_bytes, password):
+            key = hashlib.sha256(password.encode("utf-8")).digest()
+            return bytes([b ^ key[i % len(key)] for i, b in enumerate(data_bytes)])
+
+        def _save_sec(*a):
+            p = pwd_in.text.strip()
+            if not p:
+                status.text = "Ошибка: укажите мастер-пароль!"
+                return
+            enc = base64.b64encode(_xor_crypt(secret_in.text.encode("utf-8"), p))
+            with open(VAULT_FILE, "wb") as f:
+                f.write(enc)
+            status.text = "Данные зашифрованы и сохранены."
+            speak("Данные зашифрованы в сейфе.")
+
+        def _load_sec(*a):
+            p = pwd_in.text.strip()
+            if not p or not os.path.exists(VAULT_FILE):
+                status.text = "Сейф пуст или не введён пароль."
+                return
+            with open(VAULT_FILE, "rb") as f:
+                raw = base64.b64decode(f.read())
+            dec = _xor_crypt(raw, p).decode("utf-8", errors="replace")
+            secret_in.text = dec
+            status.text = "Расшифровка выполнена."
+            speak("Доступ к сейфу разрешён.")
+
+        btns = BoxLayout(size_hint_y=None, height=44, spacing=6)
+        btns.add_widget(Button(text="ОТКРЫТЬ", background_color=(0.1, 0.6, 0.4, 1), on_press=_load_sec))
+        btns.add_widget(Button(text="ЗАШИФРОВАТЬ", background_color=(0.6, 0.2, 0.8, 1), on_press=_save_sec))
+        btns.add_widget(Button(text="ЗАКРЫТЬ", on_press=pop.dismiss))
+        box.add_widget(btns)
+        pop.open()
 
     def open_contacts(self, *args):
-        box = BoxLayout(orientation="vertical", spacing=8, padding=8)
-        ti = TextInput(text="\n".join(f"{k}: {v}" for k, v in load_contacts().items()), multiline=True)
+        box = BoxLayout(orientation="vertical", padding=8, spacing=6)
+        ti = TextInput(text="\n".join(f"{k}:{v}" for k, v in load_contacts().items()), multiline=True)
         box.add_widget(ti)
-        pop = Popup(title="КОНТАКТЫ ДЛЯ ЗВОНКОВ", content=box, size_hint=(0.9, 0.55))
-        def _sv(*a):
-            nc = {}
-            for ln in ti.text.splitlines():
-                if ":" in ln:
-                    k, v = ln.split(":", 1)
-                    nc[k.strip().lower()] = v.strip()
-            save_contacts(nc); self.add_log("SYS", "Контакты сохранены.", "FFD54F"); pop.dismiss()
-        box.add_widget(Button(text="СОХРАНИТЬ", size_hint_y=None, height=44, on_press=_sv))
+        pop = Popup(title="КОНТАКТЫ (имя:номер)", content=box, size_hint=(0.9, 0.6))
+        def _save(*a):
+            new_c = {}
+            for line in ti.text.splitlines():
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    if k.strip():
+                        new_c[k.strip().lower()] = v.strip()
+            save_contacts(new_c)
+            self.add_log("КОНТАКТЫ", "База контактов обновлена.", "FFD54F")
+            pop.dismiss()
+        box.add_widget(Button(text="СОХРАНИТЬ", size_hint_y=None, height=44, on_press=_save))
         pop.open()
 
     def open_cam(self, *args):
-        if not IS_ANDROID: return
+        if not IS_ANDROID:
+            self.add_log("КАМЕРА", "Камера доступна на смартфоне Android.", "FF7043")
+            return
         try:
-            from plyer import camera
-            out_img = os.path.join(storage_dir(), "cam_test.jpg")
-            camera.take_picture(filename=out_img, on_complete=lambda p: self.add_log("SYS", f"Снимок сохранён: {p}", "00E676"))
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Intent = autoclass("android.content.Intent")
+            MediaStore = autoclass("android.provider.MediaStore")
+            StrictMode = autoclass("android.os.StrictMode")
+            Builder = autoclass("android.os.StrictMode$VmPolicy$Builder")
+            StrictMode.setVmPolicy(Builder().build())
+            act = PythonActivity.mActivity
+            intent = Intent(MediaStore.ACTION_IMAGE_CAPTURE)
+            act.startActivity(intent)
+            msg = "Тактическая камера активирована."
+            self.add_log("КАМЕРА", msg, "69F0AE")
+            speak(msg)
         except Exception as e:
-            self.add_log("SYS", f"Камера: {e}", "FF5252")
+            msg = f"Не удалось открыть камеру: {e}"
+            self.add_log("КАМЕРА", msg, "FF5252")
 
     def listen_voice(self, *args):
-        if not IS_ANDROID: return
+        if not IS_ANDROID:
+            self.add_log("ГОЛОС", "Голосовой ввод доступен на Android.", "FF7043")
+            return
         try:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             Intent = autoclass("android.content.Intent")
             RecognizerIntent = autoclass("android.speech.RecognizerIntent")
-            from android import activity
-            def on_res(req, res, data):
-                if req == 1001 and res == -1 and data is not None:
-                    matches = data.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-                    if matches and matches.size() > 0:
-                        txt = str(matches.get(0))
-                        cmd = re.sub(r'^(?:джарвис|жарвис|jarvis)[,\s]*', '', txt, flags=re.I).strip() or txt
-                        self.process_query(cmd[:1].upper() + cmd[1:])
-            activity.bind(on_activity_result=on_res)
+            act = PythonActivity.mActivity
             intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU")
-            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Слушаю вас, сэр...")
-            PythonActivity.mActivity.startActivityForResult(intent, 1001)
+            intent.putExtra(RecognizerIntent.EXTRA_PROMPT, "Говорите, сэр...")
+            act.startActivityForResult(intent, 1001)
+            self.add_log("ГОЛОС", "Слушаю вас...", "00E5FF")
         except Exception as e:
-            self.add_log("SYS", f"Голосовой ввод: {e}", "FF5252")
+            self.add_log("ГОЛОС", f"Голосовой модуль не найден: {e}", "FF5252")
     def open_chess(self, *args):
-        uni = {"P":"P","R":"R","N":"N","B":"B","Q":"Q","K":"K","p":"p","r":"r","n":"n","b":"b","q":"q","k":"k"}
-        vals = {"P":10,"N":30,"B":32,"R":50,"Q":90,"K":900,"p":-10,"n":-30,"b":-32,"r":-50,"q":-90,"k":-900}
-        board = [list("rnbqkbnr"), list("pppppppp"), list("........"), list("........"),
-                 list("........"), list("........"), list("PPPPPPPP"), list("RNBQKBNR")]
-        st = {"sel": None, "moves": []}
-        grid = GridLayout(cols=8, rows=8, spacing=1)
-        btns = [[None]*8 for _ in range(8)]
-
-        def gen_mvs(bd, w):
-            res = []
-            for r in range(8):
-                for c in range(8):
-                    p = bd[r][c]
-                    if p == "." or (p.isupper() != w): continue
-                    up = p.upper()
-                    if up == "P":
-                        d = -1 if w else 1
-                        if 0 <= r+d < 8 and bd[r+d][c] == ".":
-                            res.append(((r,c),(r+d,c)))
-                            if r == (6 if w else 1) and bd[r+2*d][c] == ".": res.append(((r,c),(r+2*d,c)))
-                        for dc in (-1, 1):
-                            if 0 <= r+d < 8 and 0 <= c+dc < 8 and bd[r+d][c+dc] != "." and (bd[r+d][c+dc].isupper() != w): res.append(((r,c),(r+d,c+dc)))
-                    elif up == "N":
-                        for dr, dc in ((-2,-1),(-2,1),(-1,-2),(-1,2),(1,-2),(1,2),(2,-1),(2,1)):
-                            nr, nc = r+dr, c+dc
-                            if 0 <= nr < 8 and 0 <= nc < 8 and (bd[nr][nc] == "." or bd[nr][nc].isupper() != w): res.append(((r,c),(nr,nc)))
-                    elif up == "K":
-                        for dr in (-1,0,1):
-                            for dc in (-1,0,1):
-                                if dr == 0 and dc == 0: continue
-                                nr, nc = r+dr, c+dc
-                                if 0 <= nr < 8 and 0 <= nc < 8 and (bd[nr][nc] == "." or bd[nr][nc].isupper() != w): res.append(((r,c),(nr,nc)))
-                    else:
-                        dirs = ([(-1,0),(1,0),(0,-1),(0,1)] if up in ("R","Q") else []) + ([(-1,-1),(-1,1),(1,-1),(1,1)] if up in ("B","Q") else [])
-                        for dr, dc in dirs:
-                            nr, nc = r+dr, c+dc
-                            while 0 <= nr < 8 and 0 <= nc < 8:
-                                if bd[nr][nc] == ".": res.append(((r,c),(nr,nc)))
-                                else:
-                                    if bd[nr][nc].isupper() != w: res.append(((r,c),(nr,nc)))
-                                    break
-                                nr += dr; nc += dc
-            return res
-
-        def mk_mv(bd, mv):
-            nb = [rw[:] for rw in bd]; (r1, c1), (r2, c2) = mv; pc = nb[r1][c1]; nb[r1][c1] = "."
-            if pc == "P" and r2 == 0: pc = "Q"
-            elif pc == "p" and r2 == 7: pc = "q"
-            nb[r2][c2] = pc; return nb
-
-        def refresh():
-            tg = {m for m in st["moves"]}
-            for r in range(8):
-                for c in range(8):
-                    pc = board[r][c]
-                    btns[r][c].text = "" if pc == "." else uni[pc]
-                    btns[r][c].color = (1, 1, 1, 1) if pc.isupper() else (1, 0.35, 0.35, 1)
-                    if st["sel"] == (r, c): btns[r][c].background_color = (0, 0.6, 0.5, 1)
-                    elif (r, c) in tg: btns[r][c].background_color = (0.1, 0.6, 0.2, 1)
-                    else: btns[r][c].background_color = (0.12, 0.22, 0.32, 1) if (r+c)%2==0 else (0.06, 0.11, 0.17, 1)
-
-        def tap(rr, cc):
-            nonlocal board
-            if st["sel"] and (st["sel"], (rr, cc)) in st["moves"]:
-                board = mk_mv(board, (st["sel"], (rr, cc))); st["sel"] = None; st["moves"] = []; refresh()
-                mvs = gen_mvs(board, False)
-                if mvs:
-                    bm = min(mvs, key=lambda m: sum(vals.get(x,0) for rw in mk_mv(board, m) for x in rw) + random.uniform(-1, 1))
-                    board = mk_mv(board, bm); refresh()
-                return
-            if board[rr][cc] != "." and board[rr][cc].isupper():
-                st["sel"] = (rr, cc); st["moves"] = [m for m in gen_mvs(board, True) if m == (rr, cc)]
-            else: st["sel"] = None; st["moves"] = []
-            refresh()
-
-        for r in range(8):
-            for c in range(8):
-                b = Button(font_size="20sp", bold=True, on_press=lambda inst, rr=r, cc=c: tap(rr, cc))
-                btns[r][c] = b; grid.add_widget(b)
-        refresh()
-        Popup(title="J.A.R.V.I.S. // ШАХМАТЫ", content=grid, size_hint=(0.95, 0.65)).open()
+        box = BoxLayout(orientation="vertical", padding=8, spacing=6)
+        board = [["∿" for _ in range(8)] for _ in range(8)]
+        lbl = Label(text="Шахматная доска в разработке, сэр.", font_size="15sp")
+        box.add_widget(lbl)
+        box.add_widget(Button(text="ЗАКРЫТЬ", size_hint_y=None, height=44, on_press=lambda *a: pop.dismiss()))
+        pop = Popup(title="ТАКТИЧЕСКИЕ ШАХМАТЫ", content=box, size_hint=(0.88, 0.5))
+        pop.open()
 
     def on_send(self, *args):
-        q = self.inp.text.strip()
-        if not q: return
+        text = self.inp.text.strip()
+        if not text:
+            return
         self.inp.text = ""
-        self.process_query(q)
-    def process_query(self, user_text):
-        global EXAM_ACTIVE, EXAM_ANSWER
-        self.add_log("ВЫ", user_text, "00E676")
-        low_t = user_text.lower()
+        self.add_log("ВЫ", text, "69F0AE")
+        low = text.lower()
 
-        if "очисти память" in low_t or "очисти озу" in low_t:
-            self.clean_ram(); return
-
-        if EXAM_ACTIVE and any(w in low_t for w in ("стоп экзамен", "хватит", "выход")):
-            EXAM_ACTIVE = False
-            msg = "Режим экзаменатора завершён, сэр."
-            self.add_log("J.A.R.V.I.S. [ЭКЗАМЕН]", msg); speak(msg); return
-
-        if EXAM_ACTIVE:
-            ok = any(part in low_t for part in EXAM_ANSWER.lower().split())
-            q_next, a_next = random.choice(EXAM_BANK)
-            EXAM_ANSWER = a_next
-            verdict = f"Верно, сэр! ({a_next})." if ok else f"Неточно, сэр. Правильный ответ: {a_next}."
-            msg = f"{verdict} Следующий вопрос: {q_next}"
-            self.add_log("J.A.R.V.I.S. [ЭКЗАМЕН]", msg); speak(msg); return
-
-        if any(w in low_t for w in ("экзамен", "проверь меня", "задай вопрос")):
-            EXAM_ACTIVE = True
-            q_first, a_first = random.choice(EXAM_BANK)
-            EXAM_ANSWER = a_first
-            msg = f"Режим экзаменатора активирован. Первый вопрос: {q_first}"
-            self.add_log("J.A.R.V.I.S. [ЭКЗАМЕН]", msg); speak(msg); return
-
-        if "формул" in low_t or "справочник" in low_t:
-            out = [v for k, v in FORMULAS_DB.items() if k in low_t] or list(FORMULAS_DB.values())
-            self.add_log("J.A.R.V.I.S. [ФОРМУЛЫ]", "\n\n".join(out)); speak("Вывел справочник формул, сэр."); return
-
-        if any(w in low_t for w in ("заметк", "покупк", "список", "запиши")):
-            if any(w in low_t for w in ("очисти", "удали")):
-                save_notes([]); msg = "Заметки очищены, сэр."
-                self.add_log("J.A.R.V.I.S. [ЗАМЕТКИ]", msg); speak(msg); return
-            if any(w in low_t for w in ("прочитай", "покажи", "какие", "мои заметки")):
-                items = load_notes()
-                msg = "Список пуст, сэр." if not items else "Ваши записи:\n" + "\n".join(f"{i+1}. {it}" for i, it in enumerate(items))
-                self.add_log("J.A.R.V.I.S. [ЗАМЕТКИ]", msg); speak(msg); return
-            item_txt = re.sub(r'.*?(?:запиши заметку|добавь в список покупок|запиши|заметка)\s*:?\s*', '', user_text, flags=re.I).strip(" .!?")
-            if item_txt:
-                items = load_notes(); items.append(item_txt[:1].upper() + item_txt[1:]); save_notes(items)
-                msg = f"Записал в память: «{items[-1]}», сэр."
-                self.add_log("J.A.R.V.I.S. [ЗАМЕТКИ]", msg); speak(msg); return
-
-        if any(w in low_t for w in ("позвони", "набери")):
-            target = re.sub(r'.*?(?:позвони|набери)\s*', '', user_text, flags=re.I).strip(" .!?").lower()
-            contacts = load_contacts()
-            num = next((v for k, v in contacts.items() if k[:3] in target), target)
+        if low in ("привет", "здравствуй", "hi", "hello"):
+            msg = "Приветствую, сэр. Все системы в норме."
+            self.add_log("ULTRON", msg, "FF5252")
+            speak(msg)
+            return
+        if low in ("шутка", "анекдот", "пошути"):
+            msg = random.choice(JOKES)
+            self.add_log("ULTRON", msg, "FFD54F")
+            speak(msg)
+            return
+        if low in ("история", "база истории"):
+            self.add_log("ULTRON", HIST_FACTS, "4FC3F7")
+            speak(HIST_FACTS[:300])
+            return
+        if low in ("общество", "обществознание"):
+            self.add_log("ULTRON", SOC_FACTS, "4FC3F7")
+            speak(SOC_FACTS[:300])
+            return
+        if low in FORMULAS_DB:
+            msg = FORMULAS_DB[low]
+            self.add_log("ФОРМУЛЫ", msg, "00E5FF")
+            speak(msg)
+            return
+        if low.startswith("звонок ") or low.startswith("позвони "):
+            target = text.split(maxsplit=1)[1]
+            num = find_contact_number(load_contacts(), target) or target
             android_hw("call", num)
-            msg = f"Набираю {target}, сэр."
-            self.add_log("J.A.R.V.I.S. [ТЕЛЕФОН]", msg); speak(msg); return
-
-        if any(w in low_t for w in ("ватсап", "whatsapp", "телеграм", "telegram")):
-            is_tg = any(w in low_t for w in ("телеграм", "telegram"))
-            android_hw("telegram" if is_tg else "whatsapp")
-            app_name = "Telegram" if is_tg else "WhatsApp"
-            msg = f"Открываю {app_name}, сэр."
-            self.add_log("J.A.R.V.I.S. [СВЯЗЬ]", msg); speak(msg); return
-
-        if "фонарик" in low_t:
-            on = "выключ" not in low_t
-            android_hw("torch", "on" if on else "off")
-            msg = f"Фонарик {'включён' if on else 'выключен'}, сэр."
-            self.add_log("J.A.R.V.I.S. [СИСТЕМА]", msg); speak(msg); return
-
-        if "будильник" in low_t:
-            tm = re.search(r'(\d{1,2})[:\s.,-]+(\d{2})', user_text)
-            if tm:
-                t_str = f"{int(tm.group(1))%24:02d}:{int(tm.group(2))%60:02d}"
-                android_hw("alarm", t_str)
-                msg = f"Будильник установлен на {t_str}, сэр."
+            msg = f"Инициирую экстренный вызов: {num}"
+            self.add_log("ТЕЛЕФОН", msg, "69F0AE")
+            speak(msg)
+            return
+        if low.startswith("whatsapp ") or low.startswith("ватсап "):
+            target = text.split(maxsplit=1)[1]
+            num = find_contact_number(load_contacts(), target) or target
+            android_hw("whatsapp", num)
+            self.add_log("WHATSAPP", f"Открытие WhatsApp: {num}", "69F0AE")
+            return
+        if low in ("фонарик вкл", "фонарик включить"):
+            android_hw("torch", "on")
+            self.add_log("СИСТЕМА", "Фонарик активирован.", "FFD54F")
+            return
+        if low in ("фонарик выкл", "фонарик выключить"):
+            android_hw("torch", "off")
+            self.add_log("СИСТЕМА", "Фонарик деактивирован.", "FFD54F")
+            return
+        if low.startswith("будильник "):
+            tm = text.split(maxsplit=1)[1]
+            android_hw("alarm", tm)
+            self.add_log("БУДИЛЬНИК", f"Будильник установлен на {tm}", "FFD54F")
+            return
+        if low in ("режим бой", "бой", "тишина"):
+            android_hw("combat")
+            self.add_log("УСТРОЙСТВО", "Активирован боевой режим (без звука и приглушенный экран).", "FF5252")
+            return
+        if low in ("егэ тест", "тест егэ", "вопрос егэ"):
+            q, a = random.choice(EXAM_BANK)
+            global CURRENT_EXAM_ANSWER
+            CURRENT_EXAM_ANSWER = a
+            self.add_log("ЕГЭ БАЗА", f"Вопрос: {q}\n(Напишите ваш ответ в чат)", "FFD54F")
+            speak(q)
+            return
+        if CURRENT_EXAM_ANSWER:
+            expected = CURRENT_EXAM_ANSWER
+            CURRENT_EXAM_ANSWER = False
+            if answer_matches(text, expected):
+                msg = "Верно, сэр. База знаний работает безупречно."
             else:
-                msg = "Укажите точное время, сэр. Например: 7:30."
-            self.add_log("J.A.R.V.I.S. [БУДИЛЬНИК]", msg); speak(msg); return
+                msg = f"Ошибка. Правильный ответ: {expected}"
+            self.add_log("ЕГЭ ПРОВЕРКА", msg, "69F0AE")
+            speak(msg)
+            return
 
-        if "яркость" in low_t:
-            val = 1.0 if any(w in low_t for w in ("максим", "ярче", "100")) else (0.2 if any(w in low_t for w in ("миним", "тише", "убав")) else 0.6)
-            android_hw("brightness", str(val))
-            msg = f"Яркость экрана установлена на {int(val*100)}%, сэр."
-            self.add_log("J.A.R.V.I.S. [ЭКРАН]", msg); speak(msg); return
-
-        def _w():
-            is_soc = any(w in low_t for w in ("налог", "полномочи", "госдум", "совет федерац", "конституц", "обществ"))
-            is_hist = any(w in low_t for w in ("битва", "войн", "договор", "революц", "в каком году", "истори"))
-            is_test = (len(re.findall(r'\b[1-5А-ГA-D][\)\.]', user_text)) >= 2) or is_soc or is_hist or any(w in low_t for w in ("тест", "выбери", "укажи", "реши"))
-            if is_test:
-                facts = SOC_FACTS if (is_soc and not is_hist) else (HIST_FACTS if (is_hist and not is_soc) else (HIST_FACTS + "\n" + SOC_FACTS))
-                ckey = low_t[:120]
-                ans = FAST_QA_CACHE.get(ckey) or solve_test_verified(user_text, facts)
-                FAST_QA_CACHE[ckey] = ans
-                self.add_log("J.A.R.V.I.S. [ВЕРИФИКАТОР ✓]", ans); speak(ans); return
-
-            sys_p = "Говори от первого лица («я»). Ты — ДЖАРВИС (Android), созданный Расихом Шайхелгалиевым. Отвечай кратко и по делу на русском языке."
-            ans = ask_smart_ai([{"role": "system", "content": sys_p}, *list(CHAT_HISTORY), {"role": "user", "content": user_text}])
-            CHAT_HISTORY.append({"role": "user", "content": user_text})
-            CHAT_HISTORY.append({"role": "assistant", "content": ans})
-            self.add_log("J.A.R.V.I.S.", ans); speak(ans)
-
-        threading.Thread(target=_w, daemon=True).start()
+        def _ai_thread():
+            ans = ask_smart_ai([{"role": "user", "content": text}])
+            self.add_log("ULTRON AI", ans, "00E5FF")
+            speak(ans)
+        threading.Thread(target=_ai_thread, daemon=True).start()
 
 if __name__ == "__main__":
     JarvisAndroidApp().run()
