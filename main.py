@@ -144,14 +144,21 @@ def android_hw(action_type, param=""):
     return False
 
 def ask_smart_ai(messages):
-    import requests
+    import urllib.request
     try:
-        r = requests.post("https://pollinations.ai", json={"messages": messages, "model": "openai", "seed": 42}, timeout=12)
-        if r.status_code == 200 and r.text.strip():
-            return r.text.replace("**", "").strip()
+        req = urllib.request.Request(
+            "https://pollinations.ai",
+            data=json.dumps({"messages": messages, "model": "openai", "seed": 42}).encode("utf-8"),
+            headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"}
+        )
+        with urllib.request.urlopen(req, timeout=12) as resp:
+            txt = resp.read().decode("utf-8", errors="ignore").strip()
+            if txt:
+                return txt.replace("**", "").strip()
     except Exception:
         pass
     return "Сэр, проверьте интернет для сложного запроса либо используйте встроенные базы ЕГЭ, формулы и команды телефона."
+
 
 def solve_test_verified(query, facts):
     p1 = f"{facts}\n\nЗАДАНИЕ:\n{query}\n\nСверь с фактами и напиши ОТВЕТ и краткий РАЗБОР."
