@@ -251,7 +251,7 @@ class JarvisAndroidApp(App):
 
         self.scroll = ScrollView()
         self.chat_lbl = Label(text="", size_hint_y=None, markup=True, color=(0.88, 0.97, 0.98, 1), halign="left", valign="top", font_size="15sp")
-        self.chat_lbl.bind(texture_size=lambda inst, val: setattr(inst, "height", val))
+        self.chat_lbl.bind(texture_size=lambda inst, val: setattr(inst, 'height', val[1]))
         self.chat_lbl.bind(width=lambda inst, val: setattr(inst, "text_size", (val - 16, None)))
         self.scroll.add_widget(self.chat_lbl)
         root.add_widget(self.scroll)
