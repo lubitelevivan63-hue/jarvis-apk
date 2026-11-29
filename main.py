@@ -11,11 +11,13 @@ from kivy.uix.popup import Popup
 from kivy.uix.widget import Widget
 from kivy.graphics import Color, Ellipse, Line
 from kivy.core.window import Window
+from kivy.utils import escape_markup
 
 IS_ANDROID = ("ANDROID_ARGUMENT" in os.environ) or ("ANDROID_ROOT" in os.environ)
 if IS_ANDROID:
     from jnius import autoclass
-    from android.permissions import request_permissions, Permission
+    from jnius import cast
+    from android.permissions import check_permission, request_permissions, Permission
     from android.storage import app_storage_path
 
 def storage_dir():
@@ -23,24 +25,71 @@ def storage_dir():
 
 CONTACTS_FILE = os.path.join(storage_dir(), "contacts.json")
 NOTES_FILE = os.path.join(storage_dir(), "notes.json")
+DEFAULT_CONTACTS = {"мама": "+79000000001", "папа": "+79000000002", "брат": "+79000000003"}
+
+def load_json(path, default):
+    try:
+        with open(path, encoding="utf-8") as source:
+            return json.load(source)
+    except (OSError, json.JSONDecodeError):
+        return default
+
+def save_json(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    temp_path = f"{path}.tmp"
+    with open(temp_path, "w", encoding="utf-8") as target:
+        json.dump(data, target, ensure_ascii=False, indent=2)
+    os.replace(temp_path, path)
 
 def load_contacts():
-    if os.path.exists(CONTACTS_FILE):
-        try: return json.load(open(CONTACTS_FILE, encoding="utf-8"))
-        except Exception: pass
-    return {"мама": "+79000000001", "папа": "+79000000002", "брат": "+79000000003"}
+    contacts = load_json(CONTACTS_FILE, None)
+    if isinstance(contacts, dict) and all(
+        isinstance(name, str) and isinstance(number, str)
+        for name, number in contacts.items()
+    ):
+        return contacts
+    return DEFAULT_CONTACTS.copy()
 
 def save_contacts(data):
-    json.dump(data, open(CONTACTS_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    if not isinstance(data, dict) or not all(
+        isinstance(name, str) and isinstance(number, str)
+        for name, number in data.items()
+    ):
+        raise ValueError("Contacts must be a dictionary of names and phone numbers.")
+    save_json(CONTACTS_FILE, data)
 
 def load_notes():
-    if os.path.exists(NOTES_FILE):
-        try: return json.load(open(NOTES_FILE, encoding="utf-8"))
-        except Exception: pass
-    return []
+    notes = load_json(NOTES_FILE, [])
+    return [note for note in notes if isinstance(note, str)] if isinstance(notes, list) else []
 
 def save_notes(items):
-    json.dump(items, open(NOTES_FILE, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+    if not isinstance(items, list) or not all(isinstance(item, str) for item in items):
+        raise ValueError("Notes must be a list of strings.")
+    save_json(NOTES_FILE, items)
+
+def normalize_answer(value):
+    value = str(value).casefold().replace("ё", "е")
+    words = re.findall(r"\w+", value, flags=re.UNICODE)
+    words = [word for word in words if word not in {"год", "года", "году"}]
+    return "".join(words)
+
+def answer_matches(answer, expected):
+    normalized_answer = normalize_answer(answer)
+    return bool(normalized_answer) and normalized_answer == normalize_answer(expected)
+
+def find_contact_number(contacts, target):
+    normalized_target = normalize_answer(target)
+    if not normalized_target or not isinstance(contacts, dict):
+        return None
+    for name, number in contacts.items():
+        normalized_name = normalize_answer(name)
+        if normalized_name == normalized_target:
+            return number
+    for name, number in contacts.items():
+        normalized_name = normalize_answer(name)
+        if len(normalized_name) >= 3 and normalized_name[:3] in normalized_target:
+            return number
+    return None
 
 HIST_FACTS = (
     "БАЗА ИСТОРИИ РФ: 862 — призвание варягов; 882 — объединение Новгорода и Киева; 988 — Крещение Руси; "
