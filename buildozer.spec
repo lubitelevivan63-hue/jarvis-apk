@@ -8,7 +8,7 @@ version = 1.0
 icon.filename = %(source.dir)s/icon.png
 requirements = python3==3.11.8,hostpython3==3.11.8,kivy==2.3.0,plyer,pyjnius
 orientation = portrait
-fullscreen = 0android.permissions = INTERNET,RECORD_AUDIO,CAMERA,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,CALL_PHONE,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,MODIFY_AUDIO_SETTINGS
+fullscreen = android.permissions = INTERNET,RECORD_AUDIO,CAMERA,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,CALL_PHONE,ACCESS_FINE_LOCATION,ACCESS_COARSE_LOCATION,MODIFY_AUDIO_SETTINGS
 android.api = 33
 android.minapi = 24
 android.ndk = 25b
