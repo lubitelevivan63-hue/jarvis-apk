@@ -6,7 +6,7 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,txt,ico,json
 version = 1.0
 icon.filename = %(source.dir)s/download.jpg
-requirements = python3,kivy,plyer,pyjnius
+requirements = python3==3.11.8,hostpython3==3.11.8,kivy==2.3.0,plyer,pyjnius
 orientation = portrait
 fullscreen = 0
 android.permissions = INTERNET,RECORD_AUDIO,CAMERA,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,CALL_PHONE
