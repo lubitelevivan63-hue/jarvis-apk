@@ -1,0 +1,20 @@
+[app]
+title = J.A.R.V.I.S. AI
+package.name = jarvisai
+package.domain = org.rasikh.jarvis
+source.dir = .
+source.include_exts = py,png,jpg,kv,atlas,txt,ico,json
+version = 1.0
+requirements = python3,kivy,plyer,pyjnius,requests,urllib3,certifi
+orientation = portrait
+fullscreen = 0
+android.permissions = INTERNET,RECORD_AUDIO,CAMERA,READ_EXTERNAL_STORAGE,WRITE_EXTERNAL_STORAGE,CALL_PHONE
+android.api = 33
+android.minapi = 24
+android.ndk = 25b
+android.archs = arm64-v8a
+android.allow_backup = True
+
+[buildozer]
+log_level = 2
+warn_on_root = 1
