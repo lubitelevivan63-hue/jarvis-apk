@@ -5,7 +5,7 @@ package.domain = org.rasikh.jarvis
 source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,txt,ico,json
 version = 1.0
-icon.filename = %(source.dir)s/download.jpg
+icon.filename = %(source.dir)s/icon.png
 requirements = python3==3.11.8,hostpython3==3.11.8,kivy==2.3.0,plyer,pyjnius
 orientation = portrait
 fullscreen = 0
