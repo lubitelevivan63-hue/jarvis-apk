@@ -273,6 +273,38 @@ ANDROID_TTS = None
 RECORDER = None
 IS_RECORDING = False
 
+def play_mp3_android(mp3_path):
+    if not IS_ANDROID:
+        return False
+    try:
+        MediaPlayer = autoclass("android.media.MediaPlayer")
+        mp = MediaPlayer()
+        mp.setDataSource(mp3_path)
+        mp.prepare()
+        mp.start()
+        while mp.isPlaying():
+            time.sleep(0.1)
+        mp.release()
+        return True
+    except Exception as e:
+        print("MP3 play err:", e)
+        return False
+
+def synth_edge_tts(clean_text, out_mp3):
+    try:
+        import asyncio, edge_tts
+        async def _gen():
+            comm = edge_tts.Communicate(clean_text[:450], "ru-RU-DmitryNeural", pitch="-18Hz", rate="-6%")
+            await comm.save(out_mp3)
+        loop = asyncio.new_event_loop()
+        asyncio.set_event_loop(loop)
+        loop.run_until_complete(_gen())
+        loop.close()
+        return os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 200
+    except Exception as e:
+        print("EdgeTTS err:", e)
+        return False
+
 def init_android_tts():
     global ANDROID_TTS
     if not IS_ANDROID:
@@ -281,29 +313,13 @@ def init_android_tts():
         PythonActivity = autoclass("org.kivy.android.PythonActivity")
         TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
         Locale = autoclass("java.util.Locale")
-        act = PythonActivity.mActivity
-        try:
-            tts = TextToSpeech(act, None, "com.google.android.tts")
-        except Exception:
-            tts = TextToSpeech(act, None)
-        time.sleep(1.2)
-        res = tts.setLanguage(Locale("ru", "RU"))
-        if res < 0:
-            tts.setLanguage(Locale.getDefault())
-        try:
-            voices = tts.getVoices().toArray()
-            for v in voices:
-                vname = str(v.getName()).lower()
-                if "ru" in vname and any(tag in vname for tag in ("rud", "rue", "male", "man", "baritone")):
-                    tts.setVoice(v)
-                    break
-        except Exception:
-            pass
-        tts.setPitch(0.68)
-        tts.setSpeechRate(0.90)
+        tts = TextToSpeech(PythonActivity.mActivity, None)
+        tts.setLanguage(Locale("ru", "RU"))
+        tts.setPitch(0.65)
+        tts.setSpeechRate(0.95)
         ANDROID_TTS = tts
-    except Exception as e:
-        print("TTS init err:", e)
+    except Exception:
+        pass
 
 def speak(text):
     global IS_SPEAKING
@@ -314,13 +330,15 @@ def speak(text):
         global IS_SPEAKING
         IS_SPEAKING = True
         try:
+            mp3_file = os.path.join(storage_dir(), "ultron_voice.mp3")
+            if synth_edge_tts(clean, mp3_file) and play_mp3_android(mp3_file):
+                return
             if IS_ANDROID:
                 if ANDROID_TTS is None:
                     init_android_tts()
                 if ANDROID_TTS is not None:
-                    TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
-                    HashMap = autoclass("java.util.HashMap"); hm = HashMap(); ANDROID_TTS.speak(clean[:450], 0, hm)
-            time.sleep(min(8.0, max(1.2, len(clean) * 0.068)))
+                    HashMap = autoclass("java.util.HashMap")
+                    ANDROID_TTS.speak(clean[:450], 0, HashMap())
         except Exception as e:
             print("Speak err:", e)
         finally:
@@ -498,7 +516,7 @@ class ArcReactorWidget(Widget):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.angle = 0
-        Clock.schedule_interval(self.update_anim, 1.0 / 24.0)
+        Clock.schedule_interval(self.update_anim, 1.0 / 15.0)
 
     def update_anim(self, dt):
         self.canvas.clear()
@@ -563,7 +581,7 @@ class JarvisAndroidApp(App):
         root.add_widget(bot)
 
         threading.Thread(target=init_android_tts, daemon=True).start()
-        Clock.schedule_once(lambda dt: self.boot_seq(), 1.5)
+        Clock.schedule_once(lambda dt: self.boot_seq(), 0.2)
         return root
 
     @mainthread
@@ -992,6 +1010,7 @@ class JarvisAndroidApp(App):
 
 if __name__ == "__main__":
     JarvisAndroidApp().run()
+
 
 
 
