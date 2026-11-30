@@ -338,7 +338,7 @@ class JarvisAndroidApp(App):
         top1.add_widget(Button(text="ОЗУ", background_color=(0.75, 0.18, 0.18, 1), on_press=self.clean_ram))
         top1.add_widget(Button(text="КОНТАКТЫ", background_color=(0.75, 0.50, 0.10, 1), on_press=self.open_contacts))
         top1.add_widget(Button(text="КАМЕРА", background_color=(0.0, 0.58, 0.38, 1), on_press=self.open_cam))
-        top1.add_widget(Button(text="ШАХМАТЫ", background_color=(0.0, 0.52, 0.72, 1), on_press=self.open_chess))
+        top1.add_widget(Button(text="DOOM 3D", background_color=(0.0, 0.52, 0.72, 1), on_press=self.open_chess))
         root.add_widget(top1)
 
         top2 = BoxLayout(size_hint_y=None, height=40, spacing=4)
@@ -538,13 +538,169 @@ class JarvisAndroidApp(App):
         except Exception as e:
             self.add_log("ГОЛОС", f"Голосовой модуль не найден: {e}", "FF5252")
     def open_chess(self, *args):
-        box = BoxLayout(orientation="vertical", padding=8, spacing=6)
-        board = [["∿" for _ in range(8)] for _ in range(8)]
-        lbl = Label(text="Шахматная доска в разработке, сэр.", font_size="15sp")
-        box.add_widget(lbl)
-        box.add_widget(Button(text="ЗАКРЫТЬ", size_hint_y=None, height=44, on_press=lambda *a: pop.dismiss()))
-        pop = Popup(title="ТАКТИЧЕСКИЕ ШАХМАТЫ", content=box, size_hint=(0.88, 0.5))
+        import math
+        WORLD_MAP = [
+            "111111111111",
+            "100000100001",
+            "101100101101",
+            "101000000101",
+            "100001100001",
+            "101000000101",
+            "101100101101",
+            "100000100001",
+            "111111111111",
+        ]
+        st = {
+            "px": 1.5, "py": 1.5, "pa": 0.0,
+            "hp": 100, "kills": 0, "flash": 0,
+            "hold": set(), "running": True,
+            "enemies": [[4.5, 1.5, 2], [8.5, 3.5, 2], [5.5, 6.5, 2], [9.5, 7.5, 2], [2.5, 7.5, 2]]
+        }
+
+        root_box = BoxLayout(orientation="vertical", padding=4, spacing=4)
+        hud = Label(text="DOOM 3D | HP: 100 | ФРАГИ: 0", size_hint_y=None, height=30, bold=True, color=(1, 0.3, 0.25, 1))
+        screen = Widget()
+        root_box.add_widget(hud)
+        root_box.add_widget(screen)
+
+        def can_walk(nx, ny):
+            mx, my = int(nx), int(ny)
+            if 0 <= my < len(WORLD_MAP) and 0 <= mx < len(WORLD_MAP[0]):
+                return WORLD_MAP[my][mx] == "0"
+            return False
+
+        def fire_gun(*a):
+            if not st["running"]:
+                return
+            st["flash"] = 4
+            speak("Огонь!")
+            hit_idx = -1
+            best_d = 99.0
+            for idx, en in enumerate(st["enemies"]):
+                if en[2] <= 0:
+                    continue
+                dx, dy = en[0] - st["px"], en[1] - st["py"]
+                dist = math.hypot(dx, dy)
+                ang = math.atan2(dy, dx) - st["pa"]
+                while ang > math.pi: ang -= 2 * math.pi
+                while ang < -math.pi: ang += 2 * math.pi
+                if abs(ang) < 0.22 and dist < best_d:
+                    best_d = dist
+                    hit_idx = idx
+            if hit_idx >= 0:
+                st["enemies"][hit_idx][2] -= 1
+                if st["enemies"][hit_idx][2] <= 0:
+                    st["kills"] += 1
+                    spawns = [[9.5, 1.5], [1.5, 7.5], [9.5, 7.5], [5.5, 4.5], [3.5, 1.5]]
+                    sx, sy = random.choice(spawns)
+                    st["enemies"][hit_idx] = [sx, sy, 2]
+            hud.text = f"DOOM 3D | HP: {st['hp']} | УНИЧТОЖЕНО: {st['kills']}"
+        def render_frame(dt):
+            if not st["running"]:
+                return False
+            spd, rot = 0.09, 0.08
+            if "F" in st["hold"]:
+                nx = st["px"] + math.cos(st["pa"]) * spd
+                ny = st["py"] + math.sin(st["pa"]) * spd
+                if can_walk(nx, st["py"]): st["px"] = nx
+                if can_walk(st["px"], ny): st["py"] = ny
+            if "B" in st["hold"]:
+                nx = st["px"] - math.cos(st["pa"]) * spd
+                ny = st["py"] - math.sin(st["pa"]) * spd
+                if can_walk(nx, st["py"]): st["px"] = nx
+                if can_walk(st["px"], ny): st["py"] = ny
+            if "L" in st["hold"]: st["pa"] -= rot
+            if "R" in st["hold"]: st["pa"] += rot
+
+            screen.canvas.clear()
+            sx, sy = screen.x, screen.y
+            sw, sh = max(10, screen.width), max(10, screen.height)
+            rays, fov = 48, math.pi / 3.0
+            col_w = sw / float(rays)
+            zbuf = [20.0] * rays
+
+            with screen.canvas:
+                Color(0.08, 0.04, 0.06, 1)
+                Ellipse(pos=(sx - sw, sy + sh * 0.5), size=(sw * 3, sh))
+                Color(0.14, 0.14, 0.16, 1)
+                Ellipse(pos=(sx - sw, sy - sh * 0.5), size=(sw * 3, sh))
+
+                for i in range(rays):
+                    ra = (st["pa"] - fov * 0.5) + (i / float(rays)) * fov
+                    rc, rs = math.cos(ra), math.sin(ra)
+                    dist, hit = 0.1, False
+                    while dist < 12.0:
+                        dist += 0.12
+                        tx, ty = int(st["px"] + rc * dist), int(st["py"] + rs * dist)
+                        if ty < 0 or ty >= len(WORLD_MAP) or tx < 0 or tx >= len(WORLD_MAP[0]) or WORLD_MAP[ty][tx] == "1":
+                            hit = True
+                            break
+                    if hit:
+                        corr_d = max(0.2, dist * math.cos(ra - st["pa"]))
+                        zbuf[i] = corr_d
+                        wall_h = min(sh, sh / corr_d)
+                        shade = max(0.15, min(1.0, 1.0 - corr_d / 11.0))
+                        Color(0.75 * shade, 0.15 * shade, 0.15 * shade, 1)
+                        Line(points=[sx + i * col_w + col_w * 0.5, sy + (sh - wall_h) * 0.5, sx + i * col_w + col_w * 0.5, sy + (sh + wall_h) * 0.5], width=col_w * 0.55)
+
+                for en in st["enemies"]:
+                    if en[2] <= 0: continue
+                    dx, dy = en[0] - st["px"], en[1] - st["py"]
+                    dist = math.hypot(dx, dy)
+                    ang = math.atan2(dy, dx) - st["pa"]
+                    while ang > math.pi: ang -= 2 * math.pi
+                    while ang < -math.pi: ang += 2 * math.pi
+                    if abs(ang) < fov * 0.65 and dist > 0.35:
+                        ray_idx = int(((ang + fov * 0.5) / fov) * rays)
+                        if 0 <= ray_idx < rays and dist < zbuf[ray_idx]:
+                            eh = min(sh * 0.85, (sh * 0.75) / dist)
+                            ex = sx + ((ang + fov * 0.5) / fov) * sw
+                            ey = sy + sh * 0.5
+                            Color(0.1, 0.95, 0.35, 1) if en[2] == 2 else Color(1.0, 0.65, 0.0, 1)
+                            Ellipse(pos=(ex - eh * 0.25, ey - eh * 0.45), size=(eh * 0.5, eh * 0.85))
+                            Color(1, 0.1, 0.1, 1)
+                            Ellipse(pos=(ex - eh * 0.1, ey + eh * 0.12), size=(eh * 0.2, eh * 0.12))
+
+                cx, cy = sx + sw * 0.5, sy + sh * 0.5
+                Color(0, 1, 0.8, 0.9)
+                Line(circle=(cx, cy, 10), width=1.4)
+                if st["flash"] > 0:
+                    st["flash"] -= 1
+                    Color(1, 0.85, 0.2, 0.95)
+                    Ellipse(pos=(cx - 26, sy + 48), size=(52, 52))
+                Color(0.25, 0.3, 0.38, 1)
+                Ellipse(pos=(cx - 22, sy - 12), size=(44, 68))
+
+        ev = Clock.schedule_interval(render_frame, 1.0 / 24.0)
+
+        def make_pad_btn(label, code_key, bg):
+            b = Button(text=label, font_size="16sp", bold=True, background_color=bg)
+            b.bind(on_press=lambda *a: st["hold"].add(code_key))
+            b.bind(on_release=lambda *a: st["hold"].discard(code_key))
+            return b
+
+        controls = BoxLayout(size_hint_y=None, height=118, spacing=6)
+        dpad = GridLayout(cols=3, spacing=4, size_hint_x=0.62)
+        dpad.add_widget(Widget())
+        dpad.add_widget(make_pad_btn("ВПЕРЁД", "F", (0.15, 0.45, 0.75, 1)))
+        dpad.add_widget(Widget())
+        dpad.add_widget(make_pad_btn("ВЛЕВО", "L", (0.15, 0.45, 0.75, 1)))
+        dpad.add_widget(make_pad_btn("НАЗАД", "B", (0.15, 0.45, 0.75, 1)))
+        dpad.add_widget(make_pad_btn("ВПРАВО", "R", (0.15, 0.45, 0.75, 1)))
+        controls.add_widget(dpad)
+
+        right_pad = BoxLayout(orientation="vertical", spacing=4, size_hint_x=0.38)
+        right_pad.add_widget(Button(text="ОГОНЬ!", font_size="18sp", bold=True, background_color=(0.88, 0.15, 0.15, 1), on_press=fire_gun))
+        pop = Popup(title="DOOM 3D — СЕНСОРНОЕ УПРАВЛЕНИЕ", content=root_box, size_hint=(0.98, 0.92))
+        def close_doom(*a):
+            st["running"] = False
+            ev.cancel()
+            pop.dismiss()
+        right_pad.add_widget(Button(text="ВЫХОД", size_hint_y=None, height=36, background_color=(0.3, 0.3, 0.35, 1), on_press=close_doom))
+        controls.add_widget(right_pad)
+        root_box.add_widget(controls)
         pop.open()
+
 
     def on_send(self, *args):
         text = self.inp.text.strip()
@@ -615,6 +771,7 @@ class JarvisAndroidApp(App):
             self.add_log("ЕГЭ БАЗА", f"Вопрос: {q}\n(Напишите ваш ответ в чат)", "FFD54F")
             speak(q)
             return
+        global CURRENT_EXAM_ANSWER
         if CURRENT_EXAM_ANSWER:
             expected = CURRENT_EXAM_ANSWER
             CURRENT_EXAM_ANSWER = False
