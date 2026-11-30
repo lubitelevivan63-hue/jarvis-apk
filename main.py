@@ -99,6 +99,7 @@ FORMULAS_DB = {
     "физик": "[ФИЗИКА]\nv = v0 + a*t; S = v0*t + a*t^2/2; F = m*a; p = m*v; E_k = m*v^2/2; E_p = m*g*h\np*V = nu*R*T; U = c*m*dT; I = U/R; P = U*I = I^2*R; F_A = B*I*L*sin(a); E = h*nu",
     "химия": "[ХИМИЯ]\nn = m/M = V/V_m (V_m = 22.4 л/моль) = N/N_A (6.02*10^23); w = (m_в / m_р-ра)*100%\nАлканы: C_nH_(2n+2); Алкены: C_nH_2n; Алкины: C_nH_(2n-2); Арены: C_nH_(2n-6)"
 }
+TEXTBOOKS_9_11 = {
 
     "химия_9_11": (
         "[УЧЕБНИКИ ХИМИИ 9–11 КЛ. (Габриелян, Ерёмин, Рудзитис)]: "
@@ -991,6 +992,7 @@ class JarvisAndroidApp(App):
 
 if __name__ == "__main__":
     JarvisAndroidApp().run()
+
 
 
 
