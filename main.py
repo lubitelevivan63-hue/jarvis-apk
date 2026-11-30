@@ -294,7 +294,7 @@ def synth_edge_tts(clean_text, out_mp3):
     try:
         import asyncio, edge_tts
         async def _gen():
-            comm = edge_tts.Communicate(clean_text[:450], "ru-RU-DmitryNeural", pitch="-18Hz", rate="-6%")
+            comm = edge_tts.Communicate(clean_text[:450], "ru-RU-DmitryNeural", pitch="-14Hz", rate="-4%")
             await comm.save(out_mp3)
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -484,27 +484,37 @@ def local_knowledge_search(query):
 
 def ask_smart_ai(messages):
     user_q = messages[-1]["content"] if messages else ""
+    sys_msg = {"role": "system", "content": "Ты — J.A.R.V.I.S., интеллектуальный тактический помощник. Отвечай живо, чётко, по делу на русском языке."}
+    full_msgs = [sys_msg] + messages[-4:]
+
+    # 1. Приоритет №1: Локальная Qwen 2.5 3B прямо на телефоне (Termux / Ollama 127.0.0.1:11434)
     try:
-        payload = json.dumps({"model": "openai", "messages": messages[-4:], "seed": 42}).encode("utf-8")
-        req = urllib.request.Request("https://pollinations.ai", data=payload, headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req, timeout=14) as resp:
-            raw = resp.read().decode("utf-8", errors="ignore").strip()
-            txt = json.loads(raw).get("choices", [{}]).get("message", {}).get("content", "").strip() if raw.startswith("{") else raw
-            if txt and "<html" not in txt.lower():
-                return txt.replace("**", "").strip()
+        q_payload = json.dumps({"model": "qwen2.5:3b", "messages": full_msgs, "stream": False}).encode("utf-8")
+        q_req = urllib.request.Request("http://127.0.0", data=q_payload, headers={"Content-Type": "application/json"})
+        with urllib.request.urlopen(q_req, timeout=4) as q_resp:
+            q_data = json.loads(q_resp.read().decode("utf-8", errors="ignore"))
+            q_txt = q_data.get("message", {}).get("content", "").strip()
+            if q_txt:
+                return q_txt.replace("**", "").strip()
     except Exception:
         pass
-    try:
-        short_p = urllib.parse.quote(f"Ответь кратко на русском как ИИ Джарвис: {user_q}"[:600])
-        req2 = urllib.request.Request(f"https://pollinations.ai{short_p}", headers={"User-Agent": "Mozilla/5.0"})
-        with urllib.request.urlopen(req2, timeout=12) as resp2:
-            txt2 = resp2.read().decode("utf-8", errors="ignore").strip()
-            if txt2 and "<html" not in txt2.lower():
-                return txt2.replace("**", "").strip()
-    except Exception:
-        pass
+
+    # 2. Приоритет №2: Облачная Qwen 2.5 / OpenAI (работает по Wi-Fi или мобильной сети без ключа)
+    for mdl in ("qwen", "openai"):
+        try:
+            payload = json.dumps({"model": mdl, "messages": full_msgs, "seed": 42}).encode("utf-8")
+            req = urllib.request.Request("https://pollinations.ai", data=payload, headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=12) as resp:
+                raw = resp.read().decode("utf-8", errors="ignore").strip()
+                txt = json.loads(raw).get("choices", [{}])[0].get("message", {}).get("content", "").strip() if raw.startswith("{") else raw
+                if txt and "<html" not in txt.lower():
+                    return txt.replace("**", "").strip()
+        except Exception:
+            pass
+
+    # 3. Приоритет №3: Мгновенный офлайн-поиск по учебникам 9–11 кл. и кодификаторам ЕГЭ
     loc_ans = local_knowledge_search(user_q)
-    return loc_ans if loc_ans else "Облачный шлюз недоступен (проверьте интернет). Встроенные учебники 9–11 кл., кодификаторы ЕГЭ, формулы, DOOM 3D и сейф работают автономно."
+    return loc_ans if loc_ans else "Локальный сервер Qwen 2.5 3B (127.0.0.1:11434) не запущен, а интернет недоступен. Используйте встроенные учебники 9–11 кл., кодификаторы ЕГЭ, формулы и DOOM 3D."
 
 def solve_test_verified(query, facts):
     p1 = f"{facts}\n\nЗАДАНИЕ:\n{query}\n\nСверь с фактами и напиши ОТВЕТ и краткий РАЗБОР."
@@ -1010,6 +1020,7 @@ class JarvisAndroidApp(App):
 
 if __name__ == "__main__":
     JarvisAndroidApp().run()
+
 
 
 
