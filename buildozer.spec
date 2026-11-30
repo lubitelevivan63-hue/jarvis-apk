@@ -6,7 +6,7 @@ source.dir = .
 source.include_exts = py,png,jpg,kv,atlas,txt,ico,json
 version = 1.0
 icon.filename = %(source.dir)s/icon.png
-requirements = python3,kivy==2.3.0,plyer,pyjnius,android,certifi,edge-tts,aiohttp,aiosignal,attrs,frozenlist,multidict,propcache,yarl,typing-extensions
+requirements = python3,kivy==2.3.0,plyer,pyjnius,android,certifi
 orientation = portrait
 
 android.api = 33
