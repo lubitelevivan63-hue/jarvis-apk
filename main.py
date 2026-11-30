@@ -703,6 +703,7 @@ class JarvisAndroidApp(App):
 
 
     def on_send(self, *args):
+        global CURRENT_EXAM_ANSWER
         text = self.inp.text.strip()
         if not text:
             return
@@ -766,12 +767,10 @@ class JarvisAndroidApp(App):
             return
         if low in ("егэ тест", "тест егэ", "вопрос егэ"):
             q, a = random.choice(EXAM_BANK)
-            global CURRENT_EXAM_ANSWER
             CURRENT_EXAM_ANSWER = a
             self.add_log("ЕГЭ БАЗА", f"Вопрос: {q}\n(Напишите ваш ответ в чат)", "FFD54F")
             speak(q)
             return
-        global CURRENT_EXAM_ANSWER
         if CURRENT_EXAM_ANSWER:
             expected = CURRENT_EXAM_ANSWER
             CURRENT_EXAM_ANSWER = False
@@ -791,3 +790,4 @@ class JarvisAndroidApp(App):
 
 if __name__ == "__main__":
     JarvisAndroidApp().run()
+
