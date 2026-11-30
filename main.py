@@ -283,27 +283,31 @@ def play_mp3_android(mp3_path):
         mp.prepare()
         mp.start()
         while mp.isPlaying():
-            time.sleep(0.1)
+            time.sleep(0.08)
         mp.release()
         return True
     except Exception as e:
         print("MP3 play err:", e)
         return False
 
-def synth_edge_tts(clean_text, out_mp3):
-    try:
-        import asyncio, edge_tts
-        async def _gen():
-            comm = edge_tts.Communicate(clean_text[:450], "ru-RU-DmitryNeural", pitch="-20Hz", rate="-6%")
-            await comm.save(out_mp3)
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
-        loop.run_until_complete(_gen())
-        loop.close()
-        return os.path.exists(out_mp3) and os.path.getsize(out_mp3) > 200
-    except Exception as e:
-        print("EdgeTTS err:", e)
-        return False
+def synth_neural_mp3(clean_text, out_mp3):
+    q = urllib.parse.quote(clean_text[:380])
+    urls = (
+        f"https://streamelements.com{q}",
+        f"https://google.com{q}"
+    )
+    for u in urls:
+        try:
+            req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
+            with urllib.request.urlopen(req, timeout=8) as resp:
+                data = resp.read()
+                if data and len(data) > 400:
+                    with open(out_mp3, "wb") as f:
+                        f.write(data)
+                    return True
+        except Exception as e:
+            print("HTTP TTS err:", e)
+    return False
 
 def init_android_tts():
     global ANDROID_TTS
@@ -314,9 +318,18 @@ def init_android_tts():
         TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
         Locale = autoclass("java.util.Locale")
         tts = TextToSpeech(PythonActivity.mActivity, None)
+        time.sleep(0.5)
         tts.setLanguage(Locale("ru", "RU"))
+        try:
+            for v in tts.getVoices().toArray():
+                vn = str(v.getName()).lower()
+                if "ru" in vn and any(t in vn for t in ("rud", "rue", "male", "man")):
+                    tts.setVoice(v)
+                    break
+        except Exception:
+            pass
         tts.setPitch(0.58)
-        tts.setSpeechRate(0.95)
+        tts.setSpeechRate(0.88)
         ANDROID_TTS = tts
     except Exception:
         pass
@@ -330,8 +343,8 @@ def speak(text):
         global IS_SPEAKING
         IS_SPEAKING = True
         try:
-            mp3_file = os.path.join(storage_dir(), "J.A.R.V.I.S._voice.mp3")
-            if synth_edge_tts(clean, mp3_file) and play_mp3_android(mp3_file):
+            mp3_file = os.path.join(storage_dir(), "jarvis_voice.mp3")
+            if synth_neural_mp3(clean, mp3_file) and play_mp3_android(mp3_file):
                 return
             if IS_ANDROID:
                 if ANDROID_TTS is None:
@@ -491,7 +504,7 @@ def ask_smart_ai(messages):
     try:
         q_payload = json.dumps({"model": "qwen2.5:3b", "messages": full_msgs, "stream": False}).encode("utf-8")
         q_req = urllib.request.Request("http://127.0.0", data=q_payload, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(q_req, timeout=3) as q_resp:
+        with urllib.request.urlopen(q_req, timeout=25) as q_resp:
             q_txt = json.loads(q_resp.read().decode("utf-8", errors="ignore")).get("message", {}).get("content", "").strip()
             if q_txt:
                 return q_txt.replace("**", "").strip()
@@ -1028,6 +1041,7 @@ class JarvisAndroidApp(App):
 
 if __name__ == "__main__":
     JarvisAndroidApp().run()
+
 
 
 
