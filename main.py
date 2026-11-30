@@ -294,7 +294,7 @@ def synth_edge_tts(clean_text, out_mp3):
     try:
         import asyncio, edge_tts
         async def _gen():
-            comm = edge_tts.Communicate(clean_text[:450], "ru-RU-DmitryNeural", pitch="-14Hz", rate="-4%")
+            comm = edge_tts.Communicate(clean_text[:450], "ru-RU-DmitryNeural", pitch="-20Hz", rate="-6%")
             await comm.save(out_mp3)
         loop = asyncio.new_event_loop()
         asyncio.set_event_loop(loop)
@@ -315,7 +315,7 @@ def init_android_tts():
         Locale = autoclass("java.util.Locale")
         tts = TextToSpeech(PythonActivity.mActivity, None)
         tts.setLanguage(Locale("ru", "RU"))
-        tts.setPitch(0.65)
+        tts.setPitch(0.58)
         tts.setSpeechRate(0.95)
         ANDROID_TTS = tts
     except Exception:
@@ -484,37 +484,45 @@ def local_knowledge_search(query):
 
 def ask_smart_ai(messages):
     user_q = messages[-1]["content"] if messages else ""
-    sys_msg = {"role": "system", "content": "Ты — J.A.R.V.I.S., интеллектуальный тактический помощник. Отвечай живо, чётко, по делу на русском языке."}
+    sys_msg = {"role": "system", "content": "Ты — J.A.R.V.I.S., интеллектуальный тактический помощник. Отвечай чётко, умно и по делу на русском языке."}
     full_msgs = [sys_msg] + messages[-4:]
 
-    # 1. Приоритет №1: Локальная Qwen 2.5 3B прямо на телефоне (Termux / Ollama 127.0.0.1:11434)
+    # 1. Локальная Qwen 2.5 3B на телефоне (Termux / Ollama)
     try:
         q_payload = json.dumps({"model": "qwen2.5:3b", "messages": full_msgs, "stream": False}).encode("utf-8")
         q_req = urllib.request.Request("http://127.0.0", data=q_payload, headers={"Content-Type": "application/json"})
-        with urllib.request.urlopen(q_req, timeout=4) as q_resp:
-            q_data = json.loads(q_resp.read().decode("utf-8", errors="ignore"))
-            q_txt = q_data.get("message", {}).get("content", "").strip()
+        with urllib.request.urlopen(q_req, timeout=3) as q_resp:
+            q_txt = json.loads(q_resp.read().decode("utf-8", errors="ignore")).get("message", {}).get("content", "").strip()
             if q_txt:
                 return q_txt.replace("**", "").strip()
     except Exception:
         pass
 
-    # 2. Приоритет №2: Облачная Qwen 2.5 / OpenAI (работает по Wi-Fi или мобильной сети без ключа)
-    for mdl in ("qwen", "openai"):
-        try:
-            payload = json.dumps({"model": mdl, "messages": full_msgs, "seed": 42}).encode("utf-8")
-            req = urllib.request.Request("https://pollinations.ai", data=payload, headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=12) as resp:
-                raw = resp.read().decode("utf-8", errors="ignore").strip()
-                txt = json.loads(raw).get("choices", [{}])[0].get("message", {}).get("content", "").strip() if raw.startswith("{") else raw
-                if txt and "<html" not in txt.lower():
-                    return txt.replace("**", "").strip()
-        except Exception:
-            pass
+    # 2. Облачная Qwen 2.5 через GET и POST text.pollinations.ai
+    try:
+        prompt_q = urllib.parse.quote(f"Ответь как Джарвис на русском: {user_q}"[:700])
+        req_get = urllib.request.Request(f"https://pollinations.ai{prompt_q}?model=qwen", headers={"User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req_get, timeout=12) as resp_g:
+            txt_g = resp_g.read().decode("utf-8", errors="ignore").strip()
+            if txt_g and "<html" not in txt_g.lower():
+                return txt_g.replace("**", "").strip()
+    except Exception as eg:
+        print("Qwen GET err:", eg)
 
-    # 3. Приоритет №3: Мгновенный офлайн-поиск по учебникам 9–11 кл. и кодификаторам ЕГЭ
+    try:
+        payload = json.dumps({"model": "qwen", "messages": full_msgs, "seed": 42}).encode("utf-8")
+        req_p = urllib.request.Request("https://pollinations.aiopenai", data=payload, headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req_p, timeout=12) as resp_p:
+            raw = resp_p.read().decode("utf-8", errors="ignore").strip()
+            txt_p = json.loads(raw).get("choices", [{}]).get("message", {}).get("content", "").strip() if raw.startswith("{") else raw
+            if txt_p and "<html" not in txt_p.lower():
+                return txt_p.replace("**", "").strip()
+    except Exception as ep:
+        print("Qwen POST err:", ep)
+
+    # 3. Мгновенный поиск по учебникам 9–11 кл. и кодификаторам ЕГЭ
     loc_ans = local_knowledge_search(user_q)
-    return loc_ans if loc_ans else "Локальный сервер Qwen 2.5 3B (127.0.0.1:11434) не запущен, а интернет недоступен. Используйте встроенные учебники 9–11 кл., кодификаторы ЕГЭ, формулы и DOOM 3D."
+    return loc_ans if loc_ans else "Qwen 2.5 сейчас недоступна (проверьте интернет или запустите ollama run qwen2.5:3b в Termux). Базы учебников 9–11 кл., ЕГЭ и DOOM 3D активны."
 
 def solve_test_verified(query, facts):
     p1 = f"{facts}\n\nЗАДАНИЕ:\n{query}\n\nСверь с фактами и напиши ОТВЕТ и краткий РАЗБОР."
@@ -1020,6 +1028,7 @@ class JarvisAndroidApp(App):
 
 if __name__ == "__main__":
     JarvisAndroidApp().run()
+
 
 
 
