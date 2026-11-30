@@ -830,7 +830,12 @@ class JarvisAndroidApp(App):
             self.add_log("ULTRON", msg, "FFD54F")
             speak(msg)
             return
-        if "кодификатор" in low:`r`n            c_txt = get_relevant_codifier(low)`r`n            self.add_log("КОДИФИКАТОР ФИПИ", c_txt, "4FC3F7")`r`n            speak("Кодификатор ФИПИ выведен на экран.")`r`n            return`r`n        `if low in ("история", "база истории"):
+        if "кодификатор" in low:
+            c_txt = get_relevant_codifier(low)
+            self.add_log("КОДИФИКАТОР ФИПИ", c_txt, "4FC3F7")
+            speak("Кодификатор ФИПИ выведен на экран.")
+            return
+        if low in ("история", "база истории"):
             self.add_log("ULTRON", HIST_FACTS, "4FC3F7")
             speak(HIST_FACTS[:300])
             return
@@ -899,6 +904,7 @@ class JarvisAndroidApp(App):
 
 if __name__ == "__main__":
     JarvisAndroidApp().run()
+
 
 
 
