@@ -330,7 +330,7 @@ def speak(text):
         global IS_SPEAKING
         IS_SPEAKING = True
         try:
-            mp3_file = os.path.join(storage_dir(), "ultron_voice.mp3")
+            mp3_file = os.path.join(storage_dir(), "J.A.R.V.I.S._voice.mp3")
             if synth_edge_tts(clean, mp3_file) and play_mp3_android(mp3_file):
                 return
             if IS_ANDROID:
@@ -374,7 +374,7 @@ def android_hw(action_type, param=""):
             it = Intent(AlarmClock.ACTION_SET_ALARM)
             it.putExtra(AlarmClock.EXTRA_HOUR, hh)
             it.putExtra(AlarmClock.EXTRA_MINUTES, mm)
-            it.putExtra(AlarmClock.EXTRA_MESSAGE, "ULTRON SYSTEM")
+            it.putExtra(AlarmClock.EXTRA_MESSAGE, "J.A.R.V.I.S. SYSTEM")
             act.startActivity(it)
             return True
         elif action_type == "brightness":
@@ -495,7 +495,7 @@ def ask_smart_ai(messages):
     except Exception:
         pass
     try:
-        short_p = urllib.parse.quote(f"Ответь кратко на русском как ИИ Альтрон: {user_q}"[:600])
+        short_p = urllib.parse.quote(f"Ответь кратко на русском как ИИ Джарвис: {user_q}"[:600])
         req2 = urllib.request.Request(f"https://pollinations.ai{short_p}", headers={"User-Agent": "Mozilla/5.0"})
         with urllib.request.urlopen(req2, timeout=12) as resp2:
             txt2 = resp2.read().decode("utf-8", errors="ignore").strip()
@@ -591,8 +591,8 @@ class JarvisAndroidApp(App):
         self.scroll.scroll_y = 0
 
     def boot_seq(self):
-        msg = "Системы Альтрона активированы. Все модули, телеметрия и базы данных в сети."
-        self.add_log("ULTRON", msg, "FF5252")
+        msg = "Системы Джарвиса активированы. Все модули, телеметрия и базы данных в сети."
+        self.add_log("J.A.R.V.I.S.", msg, "FF5252")
         speak(msg)
 
     def clean_ram(self, *args):
@@ -928,12 +928,12 @@ class JarvisAndroidApp(App):
 
         if low in ("привет", "здравствуй", "hi", "hello"):
             msg = "Приветствую, сэр. Все системы в норме."
-            self.add_log("ULTRON", msg, "FF5252")
+            self.add_log("J.A.R.V.I.S.", msg, "FF5252")
             speak(msg)
             return
         if low in ("шутка", "анекдот", "пошути"):
             msg = random.choice(JOKES)
-            self.add_log("ULTRON", msg, "FFD54F")
+            self.add_log("J.A.R.V.I.S.", msg, "FFD54F")
             speak(msg)
             return
         if "кодификатор" in low:
@@ -942,11 +942,11 @@ class JarvisAndroidApp(App):
             speak("Кодификатор ФИПИ выведен на экран.")
             return
         if low in ("история", "база истории"):
-            self.add_log("ULTRON", HIST_FACTS, "4FC3F7")
+            self.add_log("J.A.R.V.I.S.", HIST_FACTS, "4FC3F7")
             speak(HIST_FACTS[:300])
             return
         if low in ("общество", "обществознание"):
-            self.add_log("ULTRON", SOC_FACTS, "4FC3F7")
+            self.add_log("J.A.R.V.I.S.", SOC_FACTS, "4FC3F7")
             speak(SOC_FACTS[:300])
             return
         if low in FORMULAS_DB:
@@ -1004,12 +1004,13 @@ class JarvisAndroidApp(App):
 
         def _ai_thread():
             ans = ask_smart_ai([{"role": "user", "content": text}])
-            self.add_log("ULTRON AI", ans, "00E5FF")
+            self.add_log("J.A.R.V.I.S. AI", ans, "00E5FF")
             speak(ans)
         threading.Thread(target=_ai_thread, daemon=True).start()
 
 if __name__ == "__main__":
     JarvisAndroidApp().run()
+
 
 
 
