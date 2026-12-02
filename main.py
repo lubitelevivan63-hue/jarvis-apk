@@ -284,21 +284,23 @@ def play_mp3_android(mp3_path):
         return False
 
 def synth_neural_mp3(clean_text, out_mp3):
-    q = urllib.parse.quote(clean_text[:360])
-    for u in (
-        f"https://streamelements.com{q}",
-        f"https://google.com{q}"
-    ):
-        try:
-            req = urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=7) as resp:
-                data = resp.read()
-                if data and len(data) > 400:
-                    with open(out_mp3, "wb") as f:
-                        f.write(data)
-                    return True
-        except Exception:
-            pass
+    txt = clean_text[:350]
+    # 1. Нейросетевой русский мужской голос (Filipp / Dmitry) без акцента через чистый HTTP
+    try:
+        data_post = urllib.parse.urlencode({"msg": txt, "lang": "Filipp", "source": "ttsmp3"}).encode("utf-8")
+        req1 = urllib.request.Request("https://ttsmp3.com", data=data_post, headers={"User-Agent": "Mozilla/5.0", "Content-Type": "application/x-www-form-urlencoded"})
+        with urllib.request.urlopen(req1, timeout=8) as r1:
+            info = json.loads(r1.read().decode("utf-8", errors="ignore"))
+            mp3_url = info.get("URL", "")
+            if mp3_url:
+                with urllib.request.urlopen(urllib.request.Request(mp3_url, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as r2:
+                    audio = r2.read()
+                    if len(audio) > 500:
+                        with open(out_mp3, "wb") as f:
+                            f.write(audio)
+                        return True
+    except Exception as e:
+        print("TTSMP3 Filipp err:", e)
     return False
 
 def init_android_tts():
@@ -309,22 +311,29 @@ def init_android_tts():
         PythonActivity = autoclass("org.kivy.android.PythonActivity")
         TextToSpeech = autoclass("android.speech.tts.TextToSpeech")
         Locale = autoclass("java.util.Locale")
-        tts = TextToSpeech(PythonActivity.mActivity, None)
-        time.sleep(0.5)
-        tts.setLanguage(Locale("ru", "RU"))
+        tts = TextToSpeech(PythonActivity.mActivity, None, "com.google.android.tts")
+        time.sleep(0.6)
+        ru_loc = Locale("ru", "RU")
+        tts.setLanguage(ru_loc)
         try:
+            best_v = None
             for v in tts.getVoices().toArray():
+                vloc = str(v.getLocale()).lower()
                 vn = str(v.getName()).lower()
-                if "ru" in vn and any(t in vn for t in ("rud", "rue", "male", "man")):
-                    tts.setVoice(v)
-                    break
+                if "ru" in vloc or "ru-ru" in vn:
+                    best_v = v
+                    if any(t in vn for t in ("rud", "rue", "male", "man")):
+                        break
+            if best_v is not None:
+                tts.setVoice(best_v)
         except Exception:
             pass
-        tts.setPitch(0.58)
-        tts.setSpeechRate(0.90)
+        tts.setPitch(0.62)
+        tts.setSpeechRate(0.92)
         ANDROID_TTS = tts
-    except Exception:
-        pass
+    except Exception as e:
+        print("Android TTS init err:", e)
+
 
 def speak(text):
     global IS_SPEAKING
@@ -529,26 +538,12 @@ class JarvisMobileApp(App):
 
         root = BoxLayout(orientation="vertical", padding=8, spacing=6)
 
-        top1 = BoxLayout(size_hint_y=None, height=40, spacing=4)
-        top1.add_widget(Button(text="МОЗГ 3B", background_color=(0.10, 0.55, 0.85, 1), on_press=lambda *a: threading.Thread(target=download_qwen_3b_thread, args=(self.add_log, speak), daemon=True).start()))
-        top1.add_widget(Button(text="КОНТАКТЫ", background_color=(0.75, 0.50, 0.10, 1), on_press=self.open_contacts))
-        top1.add_widget(Button(text="КАМЕРА", background_color=(0.0, 0.58, 0.38, 1), on_press=self.open_cam))
-        top1.add_widget(Button(text="DOOM 1993", background_color=(0.82, 0.15, 0.25, 1), on_press=self.open_doom))
-        root.add_widget(top1)
-
-        top2 = BoxLayout(size_hint_y=None, height=40, spacing=4)
-        top2.add_widget(Button(text="СЕЙФ", background_color=(0.55, 0.22, 0.75, 1), on_press=self.open_vault))
-        top2.add_widget(Button(text="ТЕЛЕМЕТРИЯ", background_color=(0.15, 0.45, 0.65, 1), on_press=self.show_telemetry))
-        top2.add_widget(Button(text="РАДАР", background_color=(0.10, 0.60, 0.55, 1), on_press=self.show_radar))
-        top2.add_widget(Button(text="ДИКТОФОН", background_color=(0.80, 0.28, 0.15, 1), on_press=self.toggle_spy_rec))
-        root.add_widget(top2)
         self.stealth_mode = False
-        top3 = BoxLayout(size_hint_y=None, height=38, spacing=4)
-        top3.add_widget(Button(text="СТЕЛС OLED", background_color=(0.12, 0.12, 0.14, 1), on_press=self.toggle_stealth))
-        top3.add_widget(Button(text="ФОТО-ТЕСТ", background_color=(0.0, 0.52, 0.45, 1), on_press=self.photo_ocr_solve))
-        top3.add_widget(Button(text="ПЕРЕВОД", background_color=(0.20, 0.42, 0.72, 1), on_press=self.quick_translate))
-        top3.add_widget(Button(text="МАРШРУТ МО", background_color=(0.15, 0.55, 0.35, 1), on_press=lambda *a: offline_route_msk("котельники", self.add_log, speak)))
-        root.add_widget(top3)
+        top_bar = BoxLayout(size_hint_y=None, height=46, spacing=6)
+        top_bar.add_widget(Button(text="☰ МЕНЮ ПРОГРАММ", font_size="14sp", bold=True, background_color=(0.0, 0.55, 0.85, 1), on_press=self.open_catalog_menu))
+        top_bar.add_widget(Button(text="DOOM 1993", font_size="13sp", bold=True, size_hint_x=0.38, background_color=(0.82, 0.15, 0.25, 1), on_press=self.open_doom))
+        top_bar.add_widget(Button(text="СТЕЛС", font_size="13sp", size_hint_x=0.28, background_color=(0.15, 0.15, 0.18, 1), on_press=self.toggle_stealth))
+        root.add_widget(top_bar)
 
         root.add_widget(ArcReactorWidget(size_hint_y=None, height=100))
 
@@ -778,6 +773,39 @@ class JarvisMobileApp(App):
             speak("Запускаю оригинальный Дум, сэр.")
         except Exception as e:
             self.add_log("DOOM", f"Ошибка запуска: {e}", "FF5252")
+    def open_catalog_menu(self, *args):
+        from kivy.uix.gridlayout import GridLayout
+        box = BoxLayout(orientation="vertical", padding=10, spacing=8)
+        grid = GridLayout(cols=2, spacing=8)
+        pop = Popup(title="КАТАЛОГ ПРОГРАММ J.A.R.V.I.S.", content=box, size_hint=(0.95, 0.82))
+
+        def run_and_close(fn):
+            def _h(*a):
+                pop.dismiss()
+                fn()
+            return _h
+
+        items = [
+            ("СКАЧАТЬ МОЗГ 3B", (0.10, 0.55, 0.85, 1), lambda: threading.Thread(target=download_qwen_3b_thread, args=(self.add_log, speak), daemon=True).start()),
+            ("ОРИГИНАЛ DOOM 1993", (0.82, 0.15, 0.25, 1), self.open_doom),
+            ("ФОТО-РЕШАТЕЛЬ OCR", (0.0, 0.55, 0.45, 1), self.photo_ocr_solve),
+            ("ТЕСТ ЕГЭ НА «5»", (0.75, 0.48, 0.10, 1), lambda: (setattr(self.inp, "text", "егэ тест"), self.on_send())),
+            ("КРИПТО-СЕЙФ SHA-256", (0.55, 0.22, 0.75, 1), self.open_vault),
+            ("ТЕЛЕМЕТРИЯ ДАТЧИКОВ", (0.15, 0.45, 0.65, 1), self.show_telemetry),
+            ("РАДАР И ПОГОДА", (0.10, 0.60, 0.55, 1), self.show_radar),
+            ("МАРШРУТ МОСКВА / МО", (0.18, 0.58, 0.35, 1), lambda: offline_route_msk("котельники", self.add_log, speak)),
+            ("СКРЫТЫЙ ДИКТОФОН", (0.80, 0.28, 0.15, 1), self.toggle_spy_rec),
+            ("КАМЕРА СМАРТФОНА", (0.0, 0.58, 0.38, 1), self.open_cam),
+            ("КОНТАКТЫ И ЗВОНКИ", (0.65, 0.42, 0.12, 1), self.open_contacts),
+            ("ОЧИСТКА ОЗУ", (0.70, 0.20, 0.20, 1), self.clean_ram),
+        ]
+        for title, col, action in items:
+            grid.add_widget(Button(text=title, font_size="12sp", bold=True, background_color=col, on_press=run_and_close(action)))
+
+        box.add_widget(grid)
+        box.add_widget(Button(text="ЗАКРЫТЬ КАТАЛОГ", size_hint_y=None, height=44, background_color=(0.3, 0.3, 0.35, 1), on_press=pop.dismiss))
+        pop.open()
+
     def toggle_stealth(self, *args):
         self.stealth_mode = not self.stealth_mode
         if self.stealth_mode:
