@@ -1,4 +1,4 @@
-import os, ssl, gc, re, time, json, math, random, hashlib, base64, threading, webbrowser, urllib.request, urllib.parse
+import os, sys, ssl, gc, re, time, json, math, random, hashlib, base64, threading, webbrowser, urllib.request, urllib.parse
 from collections import deque
 from kivy.app import App
 from kivy.clock import Clock, mainthread
@@ -94,6 +94,109 @@ ANDROID_TTS = None
 RECORDER = None
 IS_RECORDING = False
 CURRENT_EXAM_ANSWER = False
+
+# === АНТИБАГ-ЩИТ (WATCHDOG & CRASH PROTECTION) ===
+def install_antibug(app_ref):
+    def _handle_exc(exc_type, exc_value, exc_tb):
+        if issubclass(exc_type, KeyboardInterrupt):
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+            return
+        try:
+            app_ref.add_log("АНТИБАГ", f"Перехвачен и нейтрализован сбой: {exc_value}", "FFD54F")
+        except Exception:
+            pass
+    sys.excepthook = _handle_exc
+
+def safe_guard(fn):
+    def _wrapped(*args, **kwargs):
+        try:
+            return fn(*args, **kwargs)
+        except Exception as e:
+            print("SafeGuard caught:", e)
+            return None
+    return _wrapped
+
+# === ОФЛАЙН-БАЗА КООРДИНАТ МОСКВЫ И МО (КОТЕЛЬНИКИ, ЛЮБЕРЦЫ, ЦЕНТР) ===
+MSK_OFFLINE_POINTS = {
+    "котельники": (55.6743, 37.8582, "м. Котельники / г. Котельники, МО"),
+    "мега белая дача": (55.6548, 37.8445, "МЕГА Белая Дача, Котельники"),
+    "люберцы": (55.6788, 37.8938, "г. Люберцы, МО"),
+    "жулебино": (55.6855, 37.8562, "м. Жулебино, Москва"),
+    "красная площадь": (55.7539, 37.6208, "Красная площадь, Москва"),
+    "мгу": (55.7039, 37.5287, "МГУ им. М.В. Ломоносова, Москва"),
+    "домодедово": (55.4103, 37.9025, "Аэропорт Домодедово"),
+    "шереметьево": (55.9726, 37.4146, "Аэропорт Шереметьево"),
+    "внуково": (55.5915, 37.2615, "Аэропорт Внуково")
+}
+
+def offline_route_msk(destination_text, log_cb, speak_cb):
+    dl = destination_text.casefold()
+    lat, lon, label = 55.6743, 37.8582, destination_text
+    for k, (plat, plon, plabel) in MSK_OFFLINE_POINTS.items():
+        if k in dl:
+            lat, lon, label = plat, plon, plabel
+            break
+    if IS_ANDROID:
+        try:
+            PythonActivity = autoclass("org.kivy.android.PythonActivity")
+            Intent = autoclass("android.content.Intent")
+            Uri = autoclass("android.net.Uri")
+            uri = Uri.parse(f"geo:{lat},{lon}?q={urllib.parse.quote(label)}")
+            PythonActivity.mActivity.startActivity(Intent(Intent.ACTION_VIEW, uri))
+            msg = f"Офлайн-навигация запущена: {label} ({lat}, {lon})."
+            log_cb("НАВИГАТОР МО/МСК", msg, "4DB6AC")
+            speak_cb(f"Маршрут построен до точки {label}, сэр.")
+            return
+        except Exception as e:
+            log_cb("НАВИГАТОР", f"Откройте скачанные карты вручную: {label} ({e})", "FFD54F")
+    log_cb("НАВИГАТОР МО/МСК", f"Координаты цели: {label} — {lat}, {lon}", "4DB6AC")
+
+def translate_sync(phrase, log_cb, speak_cb):
+    clean_p = phrase.strip()
+    if not clean_p:
+        return
+    is_ru = bool(re.search(r"[а-яё]", clean_p.casefold()))
+    sl, tl = ("ru", "en") if is_ru else ("en", "ru")
+    try:
+        u = f"https://googleapis.com{sl}&tl={tl}&dt=t&q={urllib.parse.quote(clean_p)}"
+        with urllib.request.urlopen(urllib.request.Request(u, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as resp:
+            data = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            tr = "".join(part[0] for part in data[0] if part and part[0])
+            log_cb(f"ПЕРЕВОДЧИК [{sl.upper()}->{tl.upper()}]", tr, "69F0AE")
+            speak_cb(tr)
+            return
+    except Exception:
+        pass
+    ans = ask_harvard_ai(f"Переведи точно на {'английский' if is_ru else 'русский'} язык и напиши только перевод: {clean_p}")
+    log_cb("ПЕРЕВОДЧИК [AI]", ans, "69F0AE")
+    speak_cb(ans)
+
+def ocr_photo_and_solve(img_path, log_cb, speak_cb):
+    log_cb("ФОТО-РЕШАТЕЛЬ", "Анализирую снимок теста и распознаю текст...", "00E5FF")
+    speak_cb("Сканирую снимок теста, сэр.")
+    try:
+        with open(img_path, "rb") as f:
+            b64_img = base64.b64encode(f.read()).decode("ascii")
+        boundary = "----JarvisOCRBoundary7MA4YWxkTrZu0gW"
+        body = (
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"apikey\"\r\n\r\nhelloworld\r\n"
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"language\"\r\n\r\nrus\r\n"
+            f"--{boundary}\r\nContent-Disposition: form-data; name=\"base64Image\"\r\n\r\ndata:image/jpeg;base64,{b64_img}\r\n"
+            f"--{boundary}--\r\n"
+        ).encode("utf-8")
+        req = urllib.request.Request("https://ocr.space", data=body, headers={"Content-Type": f"multipart/form-data; boundary={boundary}", "User-Agent": "Mozilla/5.0"})
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            res = json.loads(resp.read().decode("utf-8", errors="ignore"))
+            parsed = res.get("ParsedResults", [{}])[0].get("ParsedText", "").strip()
+            if parsed:
+                log_cb("OCR ТЕКСТ С ФОТО", parsed, "FFD54F")
+                sol = solve_test_grade_5(parsed)
+                log_cb("J.A.R.V.I.S. [РЕШЕНИЕ НА 5]", sol, "00E5FF")
+                speak_cb(sol)
+                return
+    except Exception as e:
+        log_cb("ФОТО-РЕШАТЕЛЬ", f"OCR-шлюз недоступен ({e}). Введите или продиктуйте текст задания.", "FF8A65")
+
 
 QWEN_GGUF_URL = "https://huggingface.co"
 QWEN_GGUF_PATH = os.path.join(storage_dir(), "qwen2.5-3b-instruct-q4_k_m.gguf")
@@ -439,6 +542,13 @@ class JarvisMobileApp(App):
         top2.add_widget(Button(text="РАДАР", background_color=(0.10, 0.60, 0.55, 1), on_press=self.show_radar))
         top2.add_widget(Button(text="ДИКТОФОН", background_color=(0.80, 0.28, 0.15, 1), on_press=self.toggle_spy_rec))
         root.add_widget(top2)
+        self.stealth_mode = False
+        top3 = BoxLayout(size_hint_y=None, height=38, spacing=4)
+        top3.add_widget(Button(text="СТЕЛС OLED", background_color=(0.12, 0.12, 0.14, 1), on_press=self.toggle_stealth))
+        top3.add_widget(Button(text="ФОТО-ТЕСТ", background_color=(0.0, 0.52, 0.45, 1), on_press=self.photo_ocr_solve))
+        top3.add_widget(Button(text="ПЕРЕВОД", background_color=(0.20, 0.42, 0.72, 1), on_press=self.quick_translate))
+        top3.add_widget(Button(text="МАРШРУТ МО", background_color=(0.15, 0.55, 0.35, 1), on_press=lambda *a: offline_route_msk("котельники", self.add_log, speak)))
+        root.add_widget(top3)
 
         root.add_widget(ArcReactorWidget(size_hint_y=None, height=100))
 
@@ -458,6 +568,7 @@ class JarvisMobileApp(App):
         bot.add_widget(Button(text="КОПИЯ", size_hint_x=None, width=66, background_color=(0.25, 0.35, 0.45, 1), on_press=self.copy_last))
         root.add_widget(bot)
 
+        install_antibug(self)
         threading.Thread(target=init_android_tts, daemon=True).start()
         Clock.schedule_once(lambda dt: self.boot_seq(), 0.25)
         return root
@@ -667,6 +778,51 @@ class JarvisMobileApp(App):
             speak("Запускаю оригинальный Дум, сэр.")
         except Exception as e:
             self.add_log("DOOM", f"Ошибка запуска: {e}", "FF5252")
+    def toggle_stealth(self, *args):
+        self.stealth_mode = not self.stealth_mode
+        if self.stealth_mode:
+            Window.clearcolor = (0.0, 0.0, 0.0, 1)
+            self.chat_lbl.color = (0.28, 0.28, 0.28, 1)
+            self.chat_lbl.font_size = "13sp"
+            if IS_ANDROID:
+                try:
+                    PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                    Context = autoclass("android.content.Context")
+                    AudioManager = autoclass("android.media.AudioManager")
+                    am = cast("android.media.AudioManager", PythonActivity.mActivity.getSystemService(Context.AUDIO_SERVICE))
+                    am.setStreamVolume(AudioManager.STREAM_MUSIC, 2, 0)
+                    lp = PythonActivity.mActivity.getWindow().getAttributes()
+                    lp.screenBrightness = 0.02
+                    PythonActivity.mActivity.getWindow().setAttributes(lp)
+                except Exception:
+                    pass
+            self.add_log("СТЕЛС", "Режим Невидимка (чёрный OLED + тихий звук) активен.", "333333")
+        else:
+            Window.clearcolor = (0.02, 0.04, 0.08, 1)
+            self.chat_lbl.color = (0.90, 0.98, 1.0, 1)
+            self.chat_lbl.font_size = "17sp"
+            if IS_ANDROID:
+                try:
+                    PythonActivity = autoclass("org.kivy.android.PythonActivity")
+                    lp = PythonActivity.mActivity.getWindow().getAttributes()
+                    lp.screenBrightness = 0.75
+                    PythonActivity.mActivity.getWindow().setAttributes(lp)
+                except Exception:
+                    pass
+            self.add_log("СИСТЕМА", "Стандартный тактический режим восстановлен.", "00E5FF")
+
+    def photo_ocr_solve(self, *args):
+        self.open_cam()
+        self.add_log("ФОТО-ТЕСТ", "Сделайте снимок теста. Если снимок уже есть в галерее — напишите «реши последнее фото» или вставьте текст.", "00E5FF")
+
+    def quick_translate(self, *args):
+        q = self.inp.text.strip()
+        if q:
+            self.inp.text = ""
+            threading.Thread(target=translate_sync, args=(q, self.add_log, speak), daemon=True).start()
+        else:
+            self.add_log("ПЕРЕВОДЧИК", "Введите текст в поле снизу и нажмите ПЕРЕВОД (или напишите: переведи привет).", "69F0AE")
+
     def on_send(self, *args):
         global CURRENT_EXAM_ANSWER
         text = self.inp.text.strip()
@@ -681,8 +837,13 @@ class JarvisMobileApp(App):
             msg = f"Верно, сэр ({exp})." if exp.casefold() in low else f"Ошибка. Правильный ответ: {exp}."
             self.add_log("J.A.R.V.I.S. [ЭКЗАМЕН]", msg, "FFD54F")
             speak(msg)
+            return        if low.startswith("переведи "):
+            threading.Thread(target=translate_sync, args=(text[9:], self.add_log, speak), daemon=True).start()
             return
-
+        if low.startswith("маршрут ") or low.startswith("поехали "):
+            dest = text.split(maxsplit=1)[1]
+            offline_route_msk(dest, self.add_log, speak)
+            return
         if low in ("привет", "здравствуй", "джарвис", "хай"):
             msg = "К вашим услугам, сэр. Локальная Qwen 2.5 3B и академические базы уровня Гарварда готовы."
             self.add_log("J.A.R.V.I.S.", msg, "00E5FF")
@@ -730,4 +891,5 @@ class JarvisMobileApp(App):
 
 if __name__ == "__main__":
     JarvisMobileApp().run()
+
 
