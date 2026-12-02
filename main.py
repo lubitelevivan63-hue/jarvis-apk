@@ -837,9 +837,12 @@ class JarvisMobileApp(App):
             msg = f"Верно, сэр ({exp})." if exp.casefold() in low else f"Ошибка. Правильный ответ: {exp}."
             self.add_log("J.A.R.V.I.S. [ЭКЗАМЕН]", msg, "FFD54F")
             speak(msg)
-            return        if low.startswith("переведи "):
+            return
+
+        if low.startswith("переведи "):
             threading.Thread(target=translate_sync, args=(text[9:], self.add_log, speak), daemon=True).start()
             return
+
         if low.startswith("маршрут ") or low.startswith("поехали "):
             dest = text.split(maxsplit=1)[1]
             offline_route_msk(dest, self.add_log, speak)
@@ -891,5 +894,6 @@ class JarvisMobileApp(App):
 
 if __name__ == "__main__":
     JarvisMobileApp().run()
+
 
 
