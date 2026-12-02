@@ -95,6 +95,64 @@ RECORDER = None
 IS_RECORDING = False
 CURRENT_EXAM_ANSWER = False
 
+QWEN_GGUF_URL = "https://huggingface.co"
+QWEN_GGUF_PATH = os.path.join(storage_dir(), "qwen2.5-3b-instruct-q4_k_m.gguf")
+LLAMA_BIN_URL = "https://github.com"
+DOWNLOADING_QWEN = False
+
+def download_qwen_3b_thread(log_cb, speak_cb):
+    global DOWNLOADING_QWEN
+    if DOWNLOADING_QWEN:
+        log_cb("QWEN 2.5 3B", "Загрузка модели уже выполняется, сэр.", "FFD54F")
+        return
+    if os.path.exists(QWEN_GGUF_PATH) and os.path.getsize(QWEN_GGUF_PATH) > 1500000000:
+        log_cb("QWEN 2.5 3B", f"Локальная модель Qwen 2.5 3B (1.93 ГБ) уже установлена в памяти: {QWEN_GGUF_PATH}", "69F0AE")
+        speak_cb("Локальная модель Квен два и пять на три миллиарда параметров уже готова к работе, сэр.")
+        return
+
+    DOWNLOADING_QWEN = True
+    log_cb("QWEN 2.5 3B", "Начинаю загрузку локальной нейросети Qwen 2.5 3B (1.93 ГБ) в память телефона...", "00E5FF")
+    speak_cb("Запускаю скачивание локальной нейросети Квен два и пять на три миллиарда параметров, сэр.")
+    try:
+        existing = os.path.getsize(QWEN_GGUF_PATH) if os.path.exists(QWEN_GGUF_PATH) else 0
+        req = urllib.request.Request(QWEN_GGUF_URL, headers={"User-Agent": "Mozilla/5.0"})
+        if existing > 0:
+            req.add_header("Range", f"bytes={existing}-")
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            total = int(resp.headers.get("Content-Length", 1930000000)) + existing
+            mode = "ab" if existing > 0 else "wb"
+            done = existing
+            last_pct = -1
+            with open(QWEN_GGUF_PATH, mode) as f:
+                while True:
+                    chunk = resp.read(1024 * 512)
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    done += len(chunk)
+                    pct = int((done / float(max(1, total))) * 100)
+                    if pct >= last_pct + 5:
+                        last_pct = pct
+                        log_cb("QWEN 2.5 3B", f"Скачивание Qwen 2.5 3B: {pct}% ({done // (1024*1024)} / {total // (1024*1024)} МБ)", "4FC3F7")
+        log_cb("QWEN 2.5 3B", "Загрузка Qwen 2.5 3B завершена на 100%! Модель готова к автономной работе.", "69F0AE")
+        speak_cb("Загрузка нейросети Квен два и пять завершена, сэр.")
+    except Exception as e:
+        log_cb("QWEN 2.5 3B", f"Пауза загрузки ({e}). Нажмите МОЗГ 3B снова для докачки с места обрыва.", "FF8A65")
+    finally:
+        DOWNLOADING_QWEN = False
+
+def solve_test_grade_5(query_text):
+    kb_ctx = local_harvard_search(query_text) or ""
+    exam_prompt = (
+        "Ты — академический эксперт уровня Гарварда и председатель предметной комиссии ЕГЭ. "
+        "Реши этот тест/задание строго на оценку «5» (100 баллов). "
+        "Обязательно: 1) Проанализируй условие и исключи ловушки; 2) Сверь факты со справочником; "
+        "3) Выведи чёткий ПРАВИЛЬНЫЙ ОТВЕТ и краткое обоснование на русском языке.\n\n"
+        f"СПРАВОЧНИК: {kb_ctx}\n\nЗАДАНИЕ:\n{query_text}"
+    )
+    return ask_harvard_ai(exam_prompt)
+
+
 EXAM_BANK = [
     ("Год Крещения Руси князем Владимиром?", "988"),
     ("Год Куликовской битвы?", "1380"),
@@ -369,7 +427,7 @@ class JarvisMobileApp(App):
         root = BoxLayout(orientation="vertical", padding=8, spacing=6)
 
         top1 = BoxLayout(size_hint_y=None, height=40, spacing=4)
-        top1.add_widget(Button(text="ОЗУ", background_color=(0.75, 0.18, 0.18, 1), on_press=self.clean_ram))
+        top1.add_widget(Button(text="МОЗГ 3B", background_color=(0.10, 0.55, 0.85, 1), on_press=lambda *a: threading.Thread(target=download_qwen_3b_thread, args=(self.add_log, speak), daemon=True).start()))
         top1.add_widget(Button(text="КОНТАКТЫ", background_color=(0.75, 0.50, 0.10, 1), on_press=self.open_contacts))
         top1.add_widget(Button(text="КАМЕРА", background_color=(0.0, 0.58, 0.38, 1), on_press=self.open_cam))
         top1.add_widget(Button(text="DOOM 1993", background_color=(0.82, 0.15, 0.25, 1), on_press=self.open_doom))
@@ -418,7 +476,9 @@ class JarvisMobileApp(App):
             self.add_log("СИСТЕМА", "Последний ответ скопирован в буфер обмена, сэр.", "FFD54F")
 
     def boot_seq(self):
-        msg = "Системы J.A.R.V.I.S. активированы, сэр. Академическая база Гарварда, локальная Qwen 2.5 и модули устройства готовы."
+        has_3b = os.path.exists(QWEN_GGUF_PATH) and os.path.getsize(QWEN_GGUF_PATH) > 1500000000
+        status_3b = "Локальная Qwen 2.5 3B активна." if has_3b else "Нажмите кнопку МОЗГ 3B для скачивания локальной Qwen 2.5 3B (1.93 ГБ)."
+        msg = f"Системы J.A.R.V.I.S. активированы, сэр. Режим отличника на 5 включён. {status_3b}"
         self.add_log("J.A.R.V.I.S.", msg, "00E5FF")
         speak(msg)
 
@@ -662,10 +722,12 @@ class JarvisMobileApp(App):
                 pass
 
         def _ai():
-            ans = ask_harvard_ai(text)
+            is_test = any(w in low for w in ("тест", "реши", "вариант", "егэ", "огэ", "задач", "выбери", "установи соответствие", "1)", "а)"))
+            ans = solve_test_grade_5(text) if is_test else ask_harvard_ai(text)
             self.add_log("J.A.R.V.I.S.", ans, "00E5FF")
             speak(ans)
         threading.Thread(target=_ai, daemon=True).start()
 
 if __name__ == "__main__":
     JarvisMobileApp().run()
+
