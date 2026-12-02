@@ -9,23 +9,16 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.11'
       - name: Cache Buildozer
         uses: actions/cache@v4
         with:
           path: .buildozer
-          key: buildozer-clean-v3-${{ hashFiles('buildozer.spec') }}
-      - name: Install dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential git zip unzip openjdk-17-jdk python3-pip autoconf libtool pkg-config zlib1g-dev libncurses5-dev libncursesw5-dev libtinfo6 cmake libffi-dev libssl-dev automake
-          pip install --upgrade pip buildozer cython==0.29.36 virtualenv
-      - name: Build APK
-        run: |
-          rm -rf .buildozer/android/platform/build-*
-          yes | buildozer -v android debug
+          key: buildozer-official-v4-${{ hashFiles('buildozer.spec') }}
+      - name: Build with Buildozer
+        uses: Kivy/buildozer-action@v1
+        with:
+          buildozer_version: stable
+          command: buildozer -v android debug
       - name: Upload APK
         uses: actions/upload-artifact@v4
         with:
