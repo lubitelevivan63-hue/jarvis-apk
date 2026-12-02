@@ -13,7 +13,7 @@ jobs:
         uses: actions/cache@v4
         with:
           path: .buildozer
-          key: buildozer-official-v4-${{ hashFiles('buildozer.spec') }}
+          key: buildozer-clean-v5-${{ hashFiles('buildozer.spec') }}
       - name: Build with Buildozer
         uses: Kivy/buildozer-action@v1
         with:
