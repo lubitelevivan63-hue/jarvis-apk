@@ -267,6 +267,84 @@ EXAM_BANK = [
     ("Какой налог является региональным: НДС, транспортный или земельный?", "транспортный")
 ]
 
+def has_internet():
+    try:
+        s = urllib.request.urlopen("http://google.com", timeout=2)
+        s.close()
+        return True
+    except Exception:
+        return False
+
+OFFLINE_DOOM_HTML = """<!DOCTYPE html>
+<html><head><meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<style>
+body{margin:0;background:#000;overflow:hidden;touch-action:none;font-family:monospace;color:#0f0}
+canvas{display:block;width:100vw;height:100vh}
+#hud{position:fixed;top:8px;left:10px;font-size:16px;font-weight:bold;text-shadow:1px 1px #000}
+.btn{position:fixed;bottom:18px;width:62px;height:62px;border-radius:50%;background:rgba(255,255,255,0.18);border:2px solid #0ff;color:#fff;font-size:20px;display:flex;align-items:center;justify-content:center;user-select:none}
+#bL{left:14px;bottom:52px}#bR{left:142px;bottom:52px}#bF{left:78px;bottom:108px}#bB{left:78px;bottom:12px}
+#bFire{right:20px;bottom:36px;width:82px;height:82px;border-color:#f33;background:rgba(255,40,40,0.35);font-size:16px;font-weight:bold}
+</style></head><body>
+<div id="hud">DOOM OFFLINE | KILLS: <span id="k">0</span> | HP: 100%</div>
+<canvas id="c"></canvas>
+<div class="btn" id="bF">▲</div><div class="btn" id="bB">▼</div>
+<div class="btn" id="bL">◀</div><div class="btn" id="bR">▶</div>
+<div class="btn" id="bFire">ОГОНЬ</div>
+<script>
+const c=document.getElementById('c'),ctx=c.getContext('2d');
+function resize(){c.width=innerWidth;c.height=innerHeight}resize();onresize=resize;
+const map=[
+"1111111111111111",
+"1000001000000001",
+"1011101011110101",
+"1010000000010101",
+"1010111111010001",
+"1000100000000101",
+"1011101110111101",
+"1000000010000001",
+"1111111111111111"];
+let px=1.5,py=1.5,pa=0,kills=0,flash=0;
+let enemies=[{x:4.5,y:1.5,hp:2},{x:8.5,y:3.5,hp:2},{x:12.5,y:5.5,hp:2},{x:5.5,y:7.5,hp:2},{x:13.5,y:1.5,hp:2}];
+const keys={};
+function bind(id,k){const el=document.getElementById(id);el.ontouchstart=e=>{e.preventDefault();keys[k]=1};el.ontouchend=e=>{e.preventDefault();keys[k]=0};el.onmousedown=()=>keys[k]=1;el.onmouseup=()=>keys[k]=0}
+bind('bF','F');bind('bB','B');bind('bL','L');bind('bR','R');
+function shoot(){flash=5;for(let e of enemies){let dx=e.x-px,dy=e.y-py,d=Math.hypot(dx,dy),a=Math.atan2(dy,dx)-pa;while(a>Math.PI)a-=2*Math.PI;while(a<-Math.PI)a+=2*Math.PI;if(Math.abs(a)<0.22&&d<9){e.hp--;if(e.hp<=0){kills++;document.getElementById('k').innerText=kills;const sp=[[13.5,1.5],[1.5,7.5],[13.5,7.5],[7.5,3.5],[3.5,5.5]];const p=sp[Math.floor(Math.random()*sp.length)];e.x=p[0];e.y=p[1];e.hp=2}break}}}
+document.getElementById('bFire').ontouchstart=e=>{e.preventDefault();shoot()};
+document.getElementById('bFire').onmousedown=shoot;
+function walk(nx,ny){return map[Math.floor(ny)]&&map[Math.floor(ny)][Math.floor(nx)]==='0'}
+function loop(){
+if(keys.L)pa-=0.05;if(keys.R)pa+=0.05;
+if(keys.F){let nx=px+Math.cos(pa)*0.07,ny=py+Math.sin(pa)*0.07;if(walk(nx,py))px=nx;if(walk(px,ny))py=ny}
+if(keys.B){let nx=px-Math.cos(pa)*0.07,ny=py-Math.sin(pa)*0.07;if(walk(nx,py))px=nx;if(walk(px,ny))py=ny}
+const w=c.width,h=c.height;
+ctx.fillStyle='#1a0b0e';ctx.fillRect(0,0,w,h/2);
+ctx.fillStyle='#222';ctx.fillRect(0,h/2,w,h/2);
+const rays=120,fov=Math.PI/3,rw=w/rays,zbuf=new Array(rays);
+for(let i=0;i<rays;i++){
+let ra=pa-fov/2+(i/rays)*fov,rc=Math.cos(ra),rs=Math.sin(ra),d=0.05;
+while(d<15){d+=0.06;let tx=Math.floor(px+rc*d),ty=Math.floor(py+rs*d);if(!map[ty]||map[ty][tx]==='1')break}
+let cd=d*Math.cos(ra-pa);zbuf[i]=cd;
+let wh=Math.min(h,h/cd),sh=Math.max(25,Math.min(220,Math.floor(230-cd*16)));
+ctx.fillStyle=`rgb(${sh},${Math.floor(sh*0.18)},${Math.floor(sh*0.18)})`;
+ctx.fillRect(i*rw,(h-wh)/2,rw+1,wh);
+}
+enemies.sort((a,b)=>Math.hypot(b.x-px,b.y-py)-Math.hypot(a.x-px,a.y-py));
+for(let e of enemies){
+let dx=e.x-px,dy=e.y-py,dist=Math.hypot(dx,dy),a=Math.atan2(dy,dx)-pa;
+while(a>Math.PI)a-=2*Math.PI;while(a<-Math.PI)a+=2*Math.PI;
+if(Math.abs(a)<fov*0.7&&dist>0.3){
+let sx=(0.5+a/fov)*w,eh=Math.min(h*0.9,h/dist),ew=eh*0.55,ri=Math.floor((sx/w)*rays);
+if(ri>=0&&ri<rays&&dist<zbuf[ri]){
+ctx.fillStyle=e.hp===2?'#2ecc71':'#f39c12';
+ctx.fillRect(sx-ew/2,(h-eh)/2,ew,eh);
+ctx.fillStyle='#000';ctx.fillRect(sx-ew*0.25,(h-eh)/2+eh*0.2,ew*0.15,eh*0.1);ctx.fillRect(sx+ew*0.1,(h-eh)/2+eh*0.2,ew*0.15,eh*0.1);
+}}}
+ctx.strokeStyle='#0ff';ctx.lineWidth=2;ctx.beginPath();ctx.arc(w/2,h/2,12,0,7);ctx.stroke();
+if(flash>0){flash--;ctx.fillStyle='rgba(255,220,50,0.85)';ctx.beginPath();ctx.arc(w/2,h*0.78,34,0,7);ctx.fill()}
+requestAnimationFrame(loop);
+}loop();
+</script></body></html>"""
+
 def play_mp3_android(mp3_path):
     if not IS_ANDROID:
         return False
@@ -345,7 +423,7 @@ def speak(text):
         IS_SPEAKING = True
         try:
             mp3_file = os.path.join(storage_dir(), "jarvis_speech.mp3")
-            if synth_neural_mp3(clean, mp3_file) and play_mp3_android(mp3_file):
+            if has_internet() and synth_neural_mp3(clean, mp3_file) and play_mp3_android(mp3_file):
                 return
             if IS_ANDROID:
                 if ANDROID_TTS is None:
@@ -399,20 +477,22 @@ def ask_harvard_ai(user_text):
     except Exception:
         pass
 
-    # 2. Облачный шлюз Qwen 2.5 / OpenAI
-    for mdl in ("qwen", "openai"):
-        try:
-            payload = json.dumps({"model": mdl, "messages": messages, "seed": 42}).encode("utf-8")
-            req = urllib.request.Request("https://pollinations.ai", data=payload, headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
-            with urllib.request.urlopen(req, timeout=14) as resp:
-                raw = resp.read().decode("utf-8", errors="ignore").strip()
-                txt = json.loads(raw).get("choices", [{}])[0].get("message", {}).get("content", "").strip() if raw.startswith("{") else raw
-                if txt and "<html" not in txt.lower():
-                    CHAT_HISTORY.append({"role": "user", "content": user_text})
-                    CHAT_HISTORY.append({"role": "assistant", "content": txt})
-                    return txt.replace("**", "").strip()
-        except Exception:
-            pass
+    # 2. Облачный шлюз (только если есть интернет)
+    if has_internet():
+        if has_internet():
+            for mdl in ("qwen", "openai"):
+                try:
+                    payload = json.dumps({"model": mdl, "messages": messages, "seed": 42}).encode("utf-8")
+                    req = urllib.request.Request("https://pollinations.ai", data=payload, headers={"Content-Type": "application/json", "User-Agent": "Mozilla/5.0"})
+                    with urllib.request.urlopen(req, timeout=10) as resp:
+                        raw = resp.read().decode("utf-8", errors="ignore").strip()
+                        txt = json.loads(raw).get("choices", [{}])[0].get("message", {}).get("content", "").strip() if raw.startswith("{") else raw
+                        if txt and "<html" not in txt.lower():
+                            CHAT_HISTORY.append({"role": "user", "content": user_text})
+                            CHAT_HISTORY.append({"role": "assistant", "content": txt})
+                            return txt.replace("**", "").strip()
+                except Exception:
+                    pass
 
     return kb_ctx if kb_ctx else "Сэр, локальная Qwen 2.5 3B (127.0.0.1:11434) не запущена, а сеть недоступна. Встроенная академическая база (Гарвард + ЕГЭ 9–11 кл.), сейф и DOOM 1993 активны."
 def get_telemetry():
@@ -449,26 +529,33 @@ def get_telemetry():
     return " | ".join(parts) + "." if parts else "Системные датчики в норме."
 
 def fetch_weather_and_gps():
-    lat, lon, note = 55.75, 37.62, "Координаты по умолчанию"
+    lat, lon, note = 55.6743, 37.8582, "Локация: г. Котельники, МО (55.6743, 37.8582)"
     if IS_ANDROID:
         try:
             PythonActivity = autoclass("org.kivy.android.PythonActivity")
             Context = autoclass("android.content.Context")
             LocationManager = autoclass("android.location.LocationManager")
             lm = cast("android.location.LocationManager", PythonActivity.mActivity.getSystemService(Context.LOCATION_SERVICE))
-            loc = lm.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) or lm.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            if loc is not None:
-                lat, lon = round(loc.getLatitude(), 4), round(loc.getLongitude(), 4)
-                note = f"GPS: {lat}, {lon}"
+            for prov in (LocationManager.GPS_PROVIDER, LocationManager.NETWORK_PROVIDER, LocationManager.PASSIVE_PROVIDER):
+                try:
+                    loc = lm.getLastKnownLocation(prov)
+                    if loc is not None:
+                        lat, lon = round(loc.getLatitude(), 4), round(loc.getLongitude(), 4)
+                        note = f"Спутник GPS ({prov}): {lat}, {lon}"
+                        break
+                except Exception:
+                    continue
         except Exception:
             pass
+    if not has_internet():
+        return f"{note} | Автономный режим (офлайн-карты Москвы и МО активны)."
     try:
         url = f"https://open-meteo.com{lat}&longitude={lon}&current_weather=true"
-        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=8) as resp:
+        with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "Mozilla/5.0"}), timeout=6) as resp:
             cw = json.loads(resp.read().decode("utf-8")).get("current_weather", {})
-            return f"{note} | Температура: {cw.get('temperature', '?')}°C, ветер: {cw.get('windspeed', '?')} км/ч."
+            return f"{note} | Погода: {cw.get('temperature', '?')}°C, ветер: {cw.get('windspeed', '?')} км/ч."
     except Exception:
-        return f"{note} | Нет сети для загрузки метеосводки."
+        return f"{note} | Автономный GPS-режим."
 
 def android_hw(action_type, param=""):
     if not IS_ANDROID:
@@ -922,6 +1009,7 @@ class JarvisMobileApp(App):
 
 if __name__ == "__main__":
     JarvisMobileApp().run()
+
 
 
 
